@@ -924,6 +924,17 @@
       $("theme-toggle-btn").textContent = next === "dark" ? "☾" : "☀";
     });
 
+    const rulesToggle = $("rules-toggle-btn");
+    const rulesList = $("rules-list");
+    if (rulesToggle && rulesList) {
+      rulesToggle.addEventListener("click", () => {
+        const nextHidden = !rulesList.hidden;
+        rulesList.hidden = nextHidden;
+        rulesToggle.setAttribute("aria-expanded", String(!nextHidden));
+        rulesToggle.textContent = nextHidden ? "Show Rules ▾" : "Hide Rules ▴";
+      });
+    }
+
     ["filter-type", "filter-month"].forEach((id) => {
       $(id).addEventListener("input", renderLedger);
     });

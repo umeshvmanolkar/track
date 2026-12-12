@@ -1481,3 +1481,116 @@ select:focus {
   border-color: rgba(217, 119, 6, 0.45);
   background: var(--withdraw-bg);
 }
+
+/* Trading Rules & Discipline Guide */
+.rules-panel {
+  padding: 16px 18px;
+  border-left: 4px solid var(--accent);
+}
+
+.rules-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rules-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rules-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--deposit-bg);
+  color: var(--deposit);
+}
+
+.rules-sub {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.rules-toggle-btn {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 0.76rem;
+}
+
+.rules-grid {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px 12px;
+}
+
+.rules-grid[hidden] {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .rules-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rule-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.rule-item.rule-core {
+  border-color: rgba(5, 150, 105, 0.28);
+}
+
+.rule-num {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--deposit);
+  margin-top: 1px;
+}
+
+.rule-item.rule-core .rule-num {
+  background: var(--earn-bg);
+  border-color: transparent;
+  color: var(--earn);
+}
+
+.rule-item div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.rule-item strong {
+  font-size: 0.84rem;
+  color: var(--text);
+}
+
+.rule-item span {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
