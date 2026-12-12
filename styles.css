@@ -132,6 +132,48 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sync-pill {
+  height: 38px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 11px;
+  padding: 0 11px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.2s ease;
+}
+
+.sync-pill:hover {
+  border-color: var(--accent);
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.sync-pill.is-synced .sync-dot {
+  background: var(--earn);
+  box-shadow: 0 0 0 3px var(--earn-bg);
+}
+
+.sync-pill.is-syncing .sync-dot {
+  background: var(--withdraw);
+}
+
+.sync-pill.is-error .sync-dot {
+  background: var(--withdraw);
 }
 
 .pill-select,
@@ -452,6 +494,53 @@ body {
   width: auto;
   height: 38px;
   padding: 0 16px;
+}
+
+.sync-card {
+  max-width: 420px;
+}
+
+.sync-desc {
+  margin: 0 0 14px !important;
+  font-size: 0.84rem !important;
+  line-height: 1.45;
+}
+
+.sync-form input[type="text"],
+.sync-form input[type="password"] {
+  width: 100%;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 0.86rem;
+}
+
+.sync-hint {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.sync-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.sync-secondary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sync-secondary-row .ghost-btn {
+  flex: 1;
+  justify-content: center;
+  height: 34px;
 }
 
 .gains-grid {

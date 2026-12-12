@@ -20,6 +20,11 @@
       </div>
 
       <div class="topbar-actions">
+        <button type="button" id="sync-status-btn" class="sync-pill" title="GitHub Excel Sheet Sync">
+          <span class="sync-dot" aria-hidden="true"></span>
+          <span id="sync-status-text">GitHub Sync</span>
+        </button>
+
         <label class="sr-only" for="currency-select">Currency</label>
         <select id="currency-select" class="pill-select" title="Currency">
           <option value="₹" selected>₹ INR</option>
@@ -224,6 +229,53 @@
           <div id="ledger-list" class="ledger-list"></div>
         </section>
       </div>
+    </div>
+  </div>
+
+  <!-- GitHub Repo Excel/CSV Sync Modal -->
+  <div class="modal-backdrop" id="sync-modal" hidden role="dialog" aria-modal="true" aria-labelledby="sync-modal-title">
+    <div class="confirm-card sync-card">
+      <div class="panel-head" style="margin-bottom: 8px;">
+        <h3 id="sync-modal-title" style="margin: 0;">GitHub Sheet Sync</h3>
+        <button type="button" class="ghost-btn" id="sync-close-btn">✕</button>
+      </div>
+      <p class="sync-desc">
+        Data is stored in <strong>track-data.csv</strong> (Excel-compatible) in your GitHub repo so laptop &amp; mobile stay in sync.
+      </p>
+
+      <form id="sync-form" class="sync-form">
+        <div class="field-row">
+          <div class="field">
+            <label for="sync-repo">GitHub Repo</label>
+            <input type="text" id="sync-repo" value="umeshvmanolkar/track" required />
+          </div>
+          <div class="field">
+            <label for="sync-branch">Branch</label>
+            <input type="text" id="sync-branch" value="main" required />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="sync-token">GitHub Token (stored only in this browser)</label>
+          <input
+            type="password"
+            id="sync-token"
+            placeholder="github_pat_..."
+            autocomplete="off"
+          />
+          <span class="sync-hint">
+            Use a Fine-grained token with <strong>Contents: Read &amp; write</strong> on <code>track</code> only.
+          </span>
+        </div>
+
+        <div class="sync-actions">
+          <button type="submit" class="primary-btn">Save Token &amp; Push Sync</button>
+          <div class="sync-secondary-row">
+            <button type="button" class="ghost-btn" id="sync-pull-btn">Pull Latest from Repo</button>
+            <button type="button" class="ghost-btn" id="sync-disconnect-btn">Disconnect</button>
+          </div>
+        </div>
+      </form>
     </div>
   </div>
 

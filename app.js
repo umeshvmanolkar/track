@@ -3,6 +3,11 @@
 
   const STORAGE_KEY = "earning_tracker_state_v1";
   const THEME_KEY = "earning_tracker_theme_v1";
+  const SYNC_KEY = "track_github_sync_v1";
+  const DEFAULT_REPO = "umeshvmanolkar/track";
+  const DEFAULT_BRANCH = "main";
+  const CSV_PATH = "track-data.csv";
+  const CONFIG_PATH = "track-config.json";
 
   const $ = (id) => document.getElementById(id);
 
@@ -31,6 +36,31 @@
     const s = Date.UTC(sy, sm - 1, sd);
     const e = Date.UTC(ey, em - 1, ed);
     return Math.max(0, Math.round((e - s) / 86400000));
+  }
+
+  function loadSyncConfig() {
+    try {
+      const raw = localStorage.getItem(SYNC_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        return {
+          repo: (p.repo || DEFAULT_REPO).trim(),
+          branch: (p.branch || DEFAULT_BRANCH).trim(),
+          token: (p.token || "").trim()
+        };
+      }
+    } catch {
+      // Ignore
+    }
+    return { repo: DEFAULT_REPO, branch: DEFAULT_BRANCH, token: "" };
+  }
+
+  function saveSyncConfig(cfg) {
+    try {
+      localStorage.setItem(SYNC_KEY, JSON.stringify(cfg));
+    } catch {
+      // Ignore
+    }
   }
 
   function loadState() {
@@ -72,6 +102,7 @@
   }
 
   let state = loadState();
+  let syncConfig = loadSyncConfig();
   let selectedType = "earning";
   let pendingGoalUpdate = null;
   let pendingReset = false;
@@ -91,7 +122,7 @@
     clearTimeout(showToast._timer);
     showToast._timer = setTimeout(() => {
       el.hidden = true;
-    }, 2800);
+    }, 3000);
   }
 
   function fmtMoney(val, showSign = false) {
@@ -118,6 +149,216 @@
       year: "numeric"
     });
     return isoDate === today ? `Today · ${base}` : base;
+  }
+
+  // ==========================================================================
+  // EXCEL-COMPATIBLE CSV SERIALIZATION & GITHUB REPO SYNC
+  // ==========================================================================
+
+  function serializeCSV(entries) {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = "Date,Type,Amount";
+    const rows = entries
+      .slice()
+      .sort((a, b) => {
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return (a.createdAt || 0) - (b.createdAt || 0);
+      })
+      .map((e) => [e.date, e.type, Number(e.amount).toFixed(2)].map(esc).join(","));
+    // UTF-8 BOM ensures Microsoft Excel displays ₹ cleanly on double-click
+    return "\uFEFF" + [header, ...rows].join("\n") + "\n";
+  }
+
+  function parseCSV(csvText) {
+    const clean = String(csvText || "").replace(/^\uFEFF/, "").trim();
+    if (!clean) return [];
+    const lines = clean.split(/\r?\n/);
+    const entries = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      if (i === 0 && line.toLowerCase().startsWith("date,")) continue;
+      const parts = line.split(",").map((s) => s.trim().replace(/^"|"$/g, ""));
+      if (parts.length < 3) continue;
+      const [date, type, rawAmt] = parts;
+      const amount = parseFloat(rawAmt);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+      if (!["earning", "withdrawal", "deposit"].includes(type)) continue;
+      if (!(amount > 0)) continue;
+      entries.push({
+        id: `csv-${i}-${date}`,
+        date,
+        type,
+        amount: Number(amount.toFixed(2)),
+        createdAt: i
+      });
+    }
+    return entries;
+  }
+
+  function encodeBase64UTF8(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = "";
+    bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    return btoa(bin);
+  }
+
+  function decodeBase64UTF8(b64) {
+    const bin = atob(String(b64 || "").replace(/\s+/g, ""));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function setSyncPill(mode, text) {
+    const btn = $("sync-status-btn");
+    const lbl = $("sync-status-text");
+    if (!btn || !lbl) return;
+    btn.classList.remove("is-synced", "is-syncing", "is-error");
+    if (mode === "synced") btn.classList.add("is-synced");
+    else if (mode === "syncing") btn.classList.add("is-syncing");
+    else if (mode === "error") btn.classList.add("is-error");
+    lbl.textContent = text;
+  }
+
+  async function fetchRepoFileText(path) {
+    if (syncConfig.token && syncConfig.repo) {
+      const url = `https://api.github.com/repos/${syncConfig.repo}/contents/${path}?ref=${encodeURIComponent(syncConfig.branch)}&t=${Date.now()}`;
+      const res = await fetch(url, {
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${syncConfig.token}`,
+          Accept: "application/vnd.github+json"
+        }
+      });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+      const json = await res.json();
+      return { text: decodeBase64UTF8(json.content), sha: json.sha };
+    }
+
+    // Read-only fallback from static GitHub Pages files
+    const res = await fetch(`./${path}?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return null;
+    return { text: await res.text(), sha: null };
+  }
+
+  async function putRepoFileText(path, textContent, message) {
+    if (!syncConfig.token || !syncConfig.repo) return false;
+
+    const apiBase = `https://api.github.com/repos/${syncConfig.repo}/contents/${path}`;
+    const headers = {
+      Authorization: `Bearer ${syncConfig.token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json"
+    };
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let sha = null;
+      const getRes = await fetch(`${apiBase}?ref=${encodeURIComponent(syncConfig.branch)}&t=${Date.now()}`, {
+        cache: "no-store",
+        headers
+      });
+      if (getRes.ok) {
+        const meta = await getRes.json();
+        sha = meta.sha;
+      } else if (getRes.status !== 404) {
+        throw new Error(`GitHub read error (${getRes.status})`);
+      }
+
+      const body = {
+        message,
+        content: encodeBase64UTF8(textContent),
+        branch: syncConfig.branch
+      };
+      if (sha) body.sha = sha;
+
+      const putRes = await fetch(apiBase, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify(body)
+      });
+
+      if (putRes.ok) return true;
+      if (putRes.status === 409 && attempt === 0) continue; // Retry once with fresh SHA
+      const errData = await putRes.json().catch(() => ({}));
+      throw new Error(errData.message || `GitHub write error (${putRes.status})`);
+    }
+    return false;
+  }
+
+  async function pullFromRepo({ quiet = false } = {}) {
+    try {
+      if (syncConfig.token) setSyncPill("syncing", "Syncing...");
+      const [csvFile, cfgFile] = await Promise.all([
+        fetchRepoFileText(CSV_PATH).catch(() => null),
+        fetchRepoFileText(CONFIG_PATH).catch(() => null)
+      ]);
+
+      let updated = false;
+      if (cfgFile && cfgFile.text) {
+        try {
+          const cfg = JSON.parse(cfgFile.text);
+          if (cfg.currency) state.currency = cfg.currency;
+          if (Number(cfg.goal) > 0) state.goal = Number(cfg.goal);
+          if (Number(cfg.goalDays) >= 1) state.goalDays = Math.round(Number(cfg.goalDays));
+          if (cfg.goalStartDate) state.goalStartDate = cfg.goalStartDate;
+          updated = true;
+        } catch {
+          // Ignore invalid JSON
+        }
+      }
+
+      if (csvFile && typeof csvFile.text === "string") {
+        const repoEntries = parseCSV(csvFile.text);
+        if (repoEntries.length > 0 || syncConfig.token) {
+          state.entries = repoEntries;
+          updated = true;
+        }
+      }
+
+      if (updated) {
+        saveState();
+        $("currency-select").value = state.currency || "₹";
+        syncGoalInputsUI();
+        renderAll();
+      }
+
+      if (syncConfig.token) {
+        setSyncPill("synced", "Synced ✓");
+        if (!quiet) showToast(`Synced ${state.entries.length} entries from GitHub`);
+      } else {
+        setSyncPill("off", "GitHub Sync");
+      }
+    } catch (err) {
+      setSyncPill("error", "Sync Error");
+      if (!quiet) showToast(err.message || "Could not sync from GitHub");
+    }
+  }
+
+  async function pushToRepo(reason = "Update Track data", includeConfig = true) {
+    if (!syncConfig.token) return;
+    try {
+      setSyncPill("syncing", "Saving...");
+      await putRepoFileText(CSV_PATH, serializeCSV(state.entries), `${reason} (${CSV_PATH})`);
+      if (includeConfig) {
+        const cfgJson = JSON.stringify(
+          {
+            currency: state.currency,
+            goal: state.goal,
+            goalDays: state.goalDays,
+            goalStartDate: state.goalStartDate
+          },
+          null,
+          2
+        ) + "\n";
+        await putRepoFileText(CONFIG_PATH, cfgJson, `${reason} (${CONFIG_PATH})`);
+      }
+      setSyncPill("synced", "Synced ✓");
+    } catch (err) {
+      setSyncPill("error", "Sync Error");
+      showToast(`Saved locally — GitHub sync failed: ${err.message}`);
+    }
   }
 
   // ==========================================================================
@@ -196,7 +437,6 @@
     $("stat-withdrawn").textContent = fmtMoney(withdrawn);
     $("stat-month-meta").textContent = `This month earned: ${fmtMoney(monthEarned)}`;
 
-    // Goal Progress Bar
     const goal = Number(state.goal) > 0 ? Number(state.goal) : 50000;
     const goalDays = Number(state.goalDays) >= 1 ? Math.round(Number(state.goalDays)) : 30;
     const rawPct = (earned / goal) * 100;
@@ -207,7 +447,6 @@
     $("progress-fill").style.width = `${clampedPct.toFixed(1)}%`;
     $("progress-track").setAttribute("aria-valuenow", String(Math.round(clampedPct)));
 
-    // Per-Day Required Target (Amount & %)
     const elapsed = diffDays(state.goalStartDate || today, today);
     const daysLeft = Math.max(1, goalDays - elapsed);
     const remaining = Math.max(0, goal - earned);
@@ -231,28 +470,9 @@
       }
     }
 
-    // Daily, Weekly, Monthly Gains (%)
-    renderGainCard(
-      "gain-daily-pct",
-      "gain-daily-amt",
-      "gain-daily-hint",
-      computePeriodGain(today, today),
-      "Today"
-    );
-    renderGainCard(
-      "gain-weekly-pct",
-      "gain-weekly-amt",
-      "gain-weekly-hint",
-      computePeriodGain(weekStart, today),
-      "Mon – Today"
-    );
-    renderGainCard(
-      "gain-monthly-pct",
-      "gain-monthly-amt",
-      "gain-monthly-hint",
-      computePeriodGain(monthStart, today),
-      "This month"
-    );
+    renderGainCard("gain-daily-pct", "gain-daily-amt", "gain-daily-hint", computePeriodGain(today, today), "Today");
+    renderGainCard("gain-weekly-pct", "gain-weekly-amt", "gain-weekly-hint", computePeriodGain(weekStart, today), "Mon – Today");
+    renderGainCard("gain-monthly-pct", "gain-monthly-amt", "gain-monthly-hint", computePeriodGain(monthStart, today), "This month");
   }
 
   function renderChart() {
@@ -277,10 +497,7 @@
       return;
     }
 
-    const maxVal = Math.max(
-      1,
-      ...days.map(([, v]) => Math.max(v.earn, v.with))
-    );
+    const maxVal = Math.max(1, ...days.map(([, v]) => Math.max(v.earn, v.with)));
 
     days.forEach(([date, vals]) => {
       const col = document.createElement("div");
@@ -409,7 +626,7 @@
   }
 
   // ==========================================================================
-  // FORM & GOAL SAVE CONFIRMATION
+  // FORM, GOAL CONFIRMATION & SYNC MODAL
   // ==========================================================================
 
   function setType(type) {
@@ -426,7 +643,7 @@
       btn.addEventListener("click", () => setType(btn.dataset.type));
     });
 
-    $("entry-form").addEventListener("submit", (e) => {
+    $("entry-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const amount = parseFloat($("entry-amount").value);
       const date = $("entry-date").value || todayISO();
@@ -450,6 +667,7 @@
       setType("earning");
       renderAll();
       showToast("Entry added");
+      await pushToRepo(`Add ${selectedType} entry`, false);
     });
   }
 
@@ -509,7 +727,7 @@
       }
     });
 
-    $("goal-confirm-btn").addEventListener("click", () => {
+    $("goal-confirm-btn").addEventListener("click", async () => {
       if (pendingReset) {
         localStorage.removeItem(STORAGE_KEY);
         const seed = window.TRACKER_SEED || {};
@@ -525,6 +743,7 @@
         syncGoalInputsUI();
         renderAll();
         showToast("All test data cleared");
+        await pushToRepo("Reset Track data", true);
         return;
       }
       if (!pendingGoalUpdate) return;
@@ -536,14 +755,77 @@
       syncGoalInputsUI();
       renderStatsAndPerformance();
       showToast("Goal & target days saved");
+      await pushToRepo("Update goal target", true);
     });
 
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !$("goal-confirm-modal").hidden) {
-        closeModal();
-        syncGoalInputsUI();
+      if (e.key === "Escape") {
+        if (!$("goal-confirm-modal").hidden) {
+          closeModal();
+          syncGoalInputsUI();
+        }
+        if (!$("sync-modal").hidden) {
+          $("sync-modal").hidden = true;
+        }
       }
     });
+  }
+
+  function setupSyncModal() {
+    const modal = $("sync-modal");
+    const openModal = () => {
+      $("sync-repo").value = syncConfig.repo || DEFAULT_REPO;
+      $("sync-branch").value = syncConfig.branch || DEFAULT_BRANCH;
+      $("sync-token").value = syncConfig.token || "";
+      modal.hidden = false;
+    };
+
+    $("sync-status-btn").addEventListener("click", openModal);
+    $("sync-close-btn").addEventListener("click", () => { modal.hidden = true; });
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) modal.hidden = true;
+    });
+
+    $("sync-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      syncConfig = {
+        repo: $("sync-repo").value.trim() || DEFAULT_REPO,
+        branch: $("sync-branch").value.trim() || DEFAULT_BRANCH,
+        token: $("sync-token").value.trim()
+      };
+      saveSyncConfig(syncConfig);
+      modal.hidden = true;
+      if (syncConfig.token) {
+        await pushToRepo("Sync local Track data", true);
+        showToast("Connected & synced to track-data.csv on GitHub!");
+      } else {
+        setSyncPill("off", "GitHub Sync");
+        showToast("Saved without token (read-only mode)");
+      }
+    });
+
+    $("sync-pull-btn").addEventListener("click", async () => {
+      syncConfig = {
+        repo: $("sync-repo").value.trim() || DEFAULT_REPO,
+        branch: $("sync-branch").value.trim() || DEFAULT_BRANCH,
+        token: $("sync-token").value.trim()
+      };
+      saveSyncConfig(syncConfig);
+      modal.hidden = true;
+      await pullFromRepo({ quiet: false });
+    });
+
+    $("sync-disconnect-btn").addEventListener("click", () => {
+      syncConfig = { repo: DEFAULT_REPO, branch: DEFAULT_BRANCH, token: "" };
+      saveSyncConfig(syncConfig);
+      $("sync-token").value = "";
+      setSyncPill("off", "GitHub Sync");
+      modal.hidden = true;
+      showToast("Disconnected GitHub token from this browser");
+    });
+
+    if (syncConfig.token) setSyncPill("synced", "Synced ✓");
+    else setSyncPill("off", "GitHub Sync");
   }
 
   function downloadFile(filename, content, mime) {
@@ -560,10 +842,11 @@
 
   function setupControls() {
     $("currency-select").value = state.currency || "₹";
-    $("currency-select").addEventListener("change", (e) => {
+    $("currency-select").addEventListener("change", async (e) => {
       state.currency = e.target.value;
       saveState();
       renderAll();
+      await pushToRepo("Update currency", true);
     });
 
     const savedTheme = localStorage.getItem(THEME_KEY) || "light";
@@ -595,26 +878,20 @@
       pendingReset = true;
       $("goal-confirm-title").textContent = "Clear All Data?";
       $("goal-confirm-btn").textContent = "Clear All";
-      $("goal-confirm-text").textContent = "This will delete all saved entries and reset your goal on this browser.";
+      $("goal-confirm-text").textContent = "This will delete all saved entries and reset your goal.";
       $("goal-confirm-modal").hidden = false;
     });
 
     $("export-csv-btn").addEventListener("click", () => {
-      const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-      const header = ["Date", "Type", "Amount"].join(",");
-      const rows = state.entries
-        .slice()
-        .sort((a, b) => a.date.localeCompare(b.date))
-        .map((e) => [e.date, e.type, e.amount].map(esc).join(","));
-      downloadFile(`track-${todayISO()}.csv`, [header, ...rows].join("\n"), "text/csv");
-      showToast("Exported CSV");
+      downloadFile(`track-${todayISO()}.csv`, serializeCSV(state.entries), "text/csv;charset=utf-8");
+      showToast("Exported Excel CSV");
     });
 
     $("import-json-input").addEventListener("change", (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       const reader = new FileReader();
-      reader.onload = () => {
+      reader.onload = async () => {
         try {
           const parsed = JSON.parse(String(reader.result));
           if (!parsed || !Array.isArray(parsed.entries)) {
@@ -633,6 +910,7 @@
           saveState();
           renderAll();
           showToast(`Imported ${state.entries.length} entries`);
+          await pushToRepo("Import Track entries", true);
         } catch {
           showToast("Could not parse JSON file");
         }
@@ -644,6 +922,8 @@
 
   setupForm();
   setupGoalForm();
+  setupSyncModal();
   setupControls();
   renderAll();
+  pullFromRepo({ quiet: true });
 })();
