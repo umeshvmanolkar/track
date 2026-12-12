@@ -131,6 +131,9 @@
     }
 
     // 2. Dynamic recalculation ("Catch-Up Mode") for remaining days
+    // Proportionally scales remaining fixed-plan daily profits so earning more today
+    // strictly reduces all future daily ₹ targets (and earning less increases them),
+    // while still landing on targetCapital at Day totalDays.
     const remainingDays = Math.max(0, totalDays - latestCompletedDay);
     let activeRate = fixedRate;
     let dynamicWarning = false;
@@ -138,22 +141,32 @@
     if (comp.mode === "dynamic" && remainingDays > 0) {
       if (runningActualCap >= targetCap) {
         activeRate = 0;
-      } else if (runningActualCap > 0) {
-        activeRate = Math.pow(targetCap / runningActualCap, 1 / remainingDays) - 1;
-      } else {
-        dynamicWarning = true;
-      }
-
-      if (!dynamicWarning) {
         for (let d = latestCompletedDay + 1; d <= totalDays; d++) {
-          const k = d - latestCompletedDay;
-          const prevCap = k === 1 ? runningActualCap : runningActualCap * Math.pow(1 + activeRate, k - 1);
-          const nextCap = runningActualCap * Math.pow(1 + activeRate, k);
-          const profit = nextCap - prevCap;
           const r = rows[d - 1];
-          r.plannedCap = nextCap;
-          r.dailyTarget = profit;
-          r.perSourceTarget = profit / 5;
+          r.plannedCap = runningActualCap;
+          r.dailyTarget = 0;
+          r.perSourceTarget = 0;
+        }
+      } else {
+        if (runningActualCap > 0) {
+          activeRate = Math.pow(targetCap / runningActualCap, 1 / remainingDays) - 1;
+        } else {
+          dynamicWarning = true;
+        }
+
+        const fixedAnchorCap = latestCompletedDay > 0 ? rows[latestCompletedDay - 1].fixedCap : startCap;
+        const fixedRemainingProfit = targetCap - fixedAnchorCap;
+        const actualRemainingProfit = Math.max(0, targetCap - runningActualCap);
+        const scale = fixedRemainingProfit > 0 ? actualRemainingProfit / fixedRemainingProfit : 1;
+
+        let dynCap = runningActualCap;
+        for (let d = latestCompletedDay + 1; d <= totalDays; d++) {
+          const r = rows[d - 1];
+          const scaledProfit = r.fixedProfit * scale;
+          dynCap += scaledProfit;
+          r.plannedCap = dynCap;
+          r.dailyTarget = scaledProfit;
+          r.perSourceTarget = scaledProfit / 5;
         }
       }
     }
