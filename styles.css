@@ -1383,7 +1383,7 @@ select:focus {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.8rem;
-  min-width: 1120px;
+  min-width: 1170px;
 }
 
 .comp-table th,
@@ -1593,4 +1593,100 @@ select:focus {
   font-size: 0.77rem;
   color: var(--text-muted);
   line-height: 1.35;
+}
+
+.rules-score-pill {
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--earn-bg);
+  color: var(--earn);
+}
+
+/* Per-Day Rules Check-in Dot & Confirmation Modal */
+.comp-table th.center-col,
+.comp-table td.center-col {
+  text-align: center;
+}
+
+.rules-cell {
+  width: 56px;
+}
+
+.rule-dot {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+button.rule-dot:hover {
+  transform: scale(1.18);
+}
+
+.rule-dot--gray {
+  background: #94a3b8;
+  border-color: rgba(100, 116, 139, 0.35);
+}
+
+.rule-dot--green {
+  background: var(--earn);
+  box-shadow: 0 0 0 3px var(--earn-bg);
+}
+
+.rule-dot--orange {
+  background: var(--withdraw);
+  box-shadow: 0 0 0 3px var(--withdraw-bg);
+}
+
+.rule-modal-card {
+  max-width: 390px;
+}
+
+.rule-choice-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.rule-choice-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.rule-choice-btn .rule-dot {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  cursor: inherit;
+}
+
+.rule-choice-btn.is-green:hover {
+  background: var(--earn-bg);
+  border-color: var(--earn);
+  color: var(--earn);
+}
+
+.rule-choice-btn.is-orange:hover {
+  background: var(--withdraw-bg);
+  border-color: var(--withdraw);
+  color: var(--withdraw);
 }

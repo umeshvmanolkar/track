@@ -50,6 +50,7 @@
       <div class="rules-head">
         <div class="rules-title-wrap">
           <span class="rules-badge">Rules &amp; Guide</span>
+          <span class="rules-score-pill" id="comp-rules-score" hidden></span>
           <p class="rules-sub">Read before taking any entry — protect capital first, let compounding work.</p>
         </div>
         <button type="button" class="ghost-btn rules-toggle-btn" id="rules-toggle-btn" aria-expanded="true">Hide Rules ▴</button>
@@ -517,6 +518,28 @@
       <div class="confirm-actions">
         <button type="button" class="ghost-btn confirm-cancel" id="goal-cancel-btn">Cancel</button>
         <button type="button" class="primary-btn confirm-ok" id="goal-confirm-btn">Confirm Save</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rule Check-in Confirmation Modal -->
+  <div class="modal-backdrop" id="rule-confirm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="rule-confirm-title">
+    <div class="confirm-card rule-modal-card">
+      <h3 id="rule-confirm-title">Day 1 — Followed Rules?</h3>
+      <p id="rule-confirm-text">Confirm whether you followed all your trading &amp; risk rules on this day.</p>
+      <div class="rule-choice-row">
+        <button type="button" class="rule-choice-btn is-green" id="rule-mark-green">
+          <span class="rule-dot rule-dot--green" aria-hidden="true"></span>
+          <span>Followed Rules (Green)</span>
+        </button>
+        <button type="button" class="rule-choice-btn is-orange" id="rule-mark-orange">
+          <span class="rule-dot rule-dot--orange" aria-hidden="true"></span>
+          <span>Not Followed (Orange)</span>
+        </button>
+      </div>
+      <div class="confirm-actions">
+        <button type="button" class="ghost-btn confirm-cancel" id="rule-mark-clear" hidden>Reset to Gray</button>
+        <button type="button" class="ghost-btn confirm-cancel" id="rule-cancel-btn">Cancel</button>
       </div>
     </div>
   </div>

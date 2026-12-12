@@ -32,7 +32,8 @@
               Array.isArray(p.sourceNames) && p.sourceNames.length === 5
                 ? p.sourceNames.map((n, i) => (String(n || "").trim() || `Source ${i + 1}`))
                 : [...DEFAULT_CONFIG.sourceNames],
-            days: p.days && typeof p.days === "object" ? p.days : {}
+            days: p.days && typeof p.days === "object" ? p.days : {},
+            rules: p.rules && typeof p.rules === "object" ? p.rules : {}
           };
         }
       }
@@ -42,12 +43,14 @@
     return {
       ...DEFAULT_CONFIG,
       sourceNames: [...DEFAULT_CONFIG.sourceNames],
-      days: {}
+      days: {},
+      rules: {}
     };
   }
 
   let comp = loadCompState();
   let syncDebounceTimer = null;
+  let pendingRuleDay = null;
 
   function saveCompLocal() {
     try {
@@ -283,7 +286,8 @@
       "Actual Daily Total",
       "Target % Achieved",
       "Variance",
-      "Cumulative Actual Capital"
+      "Cumulative Actual Capital",
+      "Rules Followed"
     ]
       .map(esc)
       .join(",");
@@ -299,7 +303,8 @@
         r.actualTotal !== null ? r.actualTotal.toFixed(2) : "",
         r.targetPctAchieved !== null ? `${r.targetPctAchieved.toFixed(2)}%` : "",
         r.variance !== null ? r.variance.toFixed(2) : "",
-        r.cumActualCap !== null ? r.cumActualCap.toFixed(2) : ""
+        r.cumActualCap !== null ? r.cumActualCap.toFixed(2) : "",
+        comp.rules[String(r.day)] || ""
       ]
         .map(esc)
         .join(",")
@@ -308,11 +313,19 @@
     return "\uFEFF" + [header, ...lines].join("\n") + "\n";
   }
 
+  function normalizeRuleVal(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "green" || s === "followed" || s === "yes") return "green";
+    if (s === "orange" || s === "broken" || s === "missed" || s === "no") return "orange";
+    return "";
+  }
+
   function parseCompCSV(csvText) {
     const clean = String(csvText || "").replace(/^\uFEFF/, "").trim();
-    if (!clean) return {};
+    if (!clean) return { days: {}, rules: {} };
     const lines = clean.split(/\r?\n/);
     const days = {};
+    const rules = {};
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
       if (!line) continue;
@@ -330,8 +343,12 @@
       if (srcVals.some((v) => v !== null)) {
         days[String(dayNum)] = srcVals;
       }
+      const ruleVal = normalizeRuleVal(parts[14]);
+      if (ruleVal) {
+        rules[String(dayNum)] = ruleVal;
+      }
     }
-    return days;
+    return { days, rules };
   }
 
   async function pushCompToRepo(includeConfig = true) {
@@ -393,9 +410,14 @@
       }
 
       if (csvFile && typeof csvFile.text === "string") {
-        const repoDays = parseCompCSV(csvFile.text);
-        if (Object.keys(repoDays).length > 0 || window.TrackApp.hasSyncToken()) {
-          comp.days = repoDays;
+        const parsed = parseCompCSV(csvFile.text);
+        if (
+          Object.keys(parsed.days).length > 0 ||
+          Object.keys(parsed.rules).length > 0 ||
+          window.TrackApp.hasSyncToken()
+        ) {
+          comp.days = parsed.days;
+          comp.rules = parsed.rules;
           changed = true;
         }
       }
@@ -689,6 +711,7 @@
         <th title="Daily profit achieved as % of overall Target Profit">Target %</th>
         <th>Variance</th>
         <th>Actual Cap</th>
+        <th class="center-col" title="Tap dot to confirm whether rules were followed">Rules</th>
       </tr>
     `;
 
@@ -798,8 +821,100 @@
       actCapTd.className = "bold-cell";
       actCapTd.textContent = r.cumActualCap !== null ? fmt(r.cumActualCap) : "—";
 
-      tr.append(actTotalTd, targetPctTd, varTd, actCapTd);
+      const ruleTd = document.createElement("td");
+      ruleTd.className = "center-col rules-cell";
+      const ruleVal = normalizeRuleVal(comp.rules[String(r.day)]) || "gray";
+      const ruleBtn = document.createElement("button");
+      ruleBtn.type = "button";
+      ruleBtn.className = `rule-dot rule-dot--${ruleVal}`;
+      const ruleLabel =
+        ruleVal === "green"
+          ? `Day ${r.day}: Rules followed (Green) — tap to change`
+          : ruleVal === "orange"
+            ? `Day ${r.day}: Rules not followed (Orange) — tap to change`
+            : `Day ${r.day}: Rules not marked yet (Gray) — tap to mark`;
+      ruleBtn.title = ruleLabel;
+      ruleBtn.setAttribute("aria-label", ruleLabel);
+      ruleBtn.addEventListener("click", () => openRuleModal(r));
+      ruleTd.appendChild(ruleBtn);
+
+      tr.append(actTotalTd, targetPctTd, varTd, actCapTd, ruleTd);
       tbody.appendChild(tr);
+    });
+  }
+
+  function renderRulesSummary() {
+    const pill = $("comp-rules-score");
+    if (!pill) return;
+    let followed = 0;
+    let missed = 0;
+    for (let d = 1; d <= comp.totalDays; d++) {
+      const val = normalizeRuleVal(comp.rules[String(d)]);
+      if (val === "green") followed += 1;
+      else if (val === "orange") missed += 1;
+    }
+    if (followed + missed === 0) {
+      pill.hidden = true;
+      return;
+    }
+    pill.hidden = false;
+    pill.textContent = `${followed} followed · ${missed} missed`;
+  }
+
+  function openRuleModal(row) {
+    pendingRuleDay = row.day;
+    const modal = $("rule-confirm-modal");
+    const curVal = normalizeRuleVal(comp.rules[String(row.day)]);
+    $("rule-confirm-title").textContent = `Day ${row.day}${row.date ? ` (${row.date})` : ""} — Followed Rules?`;
+    $("rule-confirm-text").textContent = curVal
+      ? `Current mark: ${curVal === "green" ? "Followed (Green)" : "Not Followed (Orange)"}. Confirm a new status below:`
+      : "Confirm whether you followed all your trading & risk rules on this day:";
+    $("rule-mark-clear").hidden = !curVal;
+    modal.hidden = false;
+  }
+
+  function setupRuleModal() {
+    const modal = $("rule-confirm-modal");
+    if (!modal) return;
+
+    const close = () => {
+      modal.hidden = true;
+      pendingRuleDay = null;
+    };
+
+    const applyStatus = (nextStatus) => {
+      if (!pendingRuleDay) return;
+      const key = String(pendingRuleDay);
+      if (nextStatus === "green" || nextStatus === "orange") {
+        comp.rules[key] = nextStatus;
+      } else {
+        delete comp.rules[key];
+      }
+      const dayLabel = `Day ${pendingRuleDay}`;
+      close();
+      saveCompLocal();
+      renderAllComp();
+      scheduleRepoPush(false);
+      if (window.TrackApp) {
+        const msg =
+          nextStatus === "green"
+            ? `${dayLabel}: Marked Followed Rules (Green)`
+            : nextStatus === "orange"
+              ? `${dayLabel}: Marked Not Followed (Orange)`
+              : `${dayLabel}: Rule mark cleared to Gray`;
+        window.TrackApp.showToast(msg);
+      }
+    };
+
+    $("rule-mark-green").addEventListener("click", () => applyStatus("green"));
+    $("rule-mark-orange").addEventListener("click", () => applyStatus("orange"));
+    $("rule-mark-clear").addEventListener("click", () => applyStatus(""));
+    $("rule-cancel-btn").addEventListener("click", close);
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) close();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.hidden) close();
     });
   }
 
@@ -814,6 +929,7 @@
   function renderAllComp() {
     const schedule = computeSchedule();
     renderKPIs(schedule);
+    renderRulesSummary();
     renderGrowthChart(schedule);
     renderSourceBreakdown(schedule);
     renderScheduleTable(schedule);
@@ -917,6 +1033,7 @@
         confirmLabel: "Reset Cycle",
         onConfirm: async () => {
           comp.days = {};
+          comp.rules = {};
           saveCompLocal();
           renderAllComp();
           window.TrackApp.showToast("Compounding cycle reset");
@@ -943,6 +1060,7 @@
 
   setupViewTabs();
   setupCompControls();
+  setupRuleModal();
   renderAllComp();
 
   if (window.TrackApp) {
