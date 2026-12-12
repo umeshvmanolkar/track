@@ -1,6 +1,6 @@
 {
-  "startCapital": 5000,
-  "targetCapital": 55000,
+  "startCapital": 5001,
+  "targetCapital": 55002,
   "totalDays": 30,
   "startDate": "",
   "mode": "dynamic",
