@@ -5,10 +5,10 @@
   "startDate": "2026-12-12",
   "mode": "dynamic",
   "sourceNames": [
-    "Source 1",
-    "Source 2",
-    "Source 3",
-    "Source 4",
-    "Source 5"
+    "H b1",
+    "H b2",
+    "H c",
+    "S u",
+    "S v"
   ]
 }
