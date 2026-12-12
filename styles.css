@@ -1112,6 +1112,36 @@ select:focus {
   color: var(--withdraw);
 }
 
+.pace-pill {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.pace-pill.is-ahead {
+  background: var(--earn-bg);
+  color: var(--earn);
+}
+
+.pace-pill.is-ontrack {
+  background: var(--deposit-bg);
+  color: var(--deposit);
+}
+
+.pace-pill.is-behind {
+  background: var(--withdraw-bg);
+  color: var(--withdraw);
+}
+
+.pace-pill.is-neutral {
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
 /* Mode Toggle & Settings Panel */
 .comp-toolbar-top {
   display: flex;

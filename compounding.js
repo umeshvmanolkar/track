@@ -213,13 +213,31 @@
     const compareDay = latestCompletedDay > 0 ? latestCompletedDay : 1;
     const plannedCompareCap = rows[compareDay - 1] ? rows[compareDay - 1].fixedCap : startCap;
 
+    // Schedule pace: compare current actual balance against original Fixed Plan curve C(t) = S * (1 + r)^t
+    let planDayEquivalent = 0;
+    let daysAhead = 0;
+    let goalReached = false;
+    if (latestCompletedDay > 0 && fixedRate > 0) {
+      if (runningActualCap >= targetCap) {
+        goalReached = true;
+        planDayEquivalent = totalDays;
+        daysAhead = totalDays - latestCompletedDay;
+      } else if (runningActualCap > 0) {
+        planDayEquivalent = Math.log(runningActualCap / startCap) / Math.log(1 + fixedRate);
+        daysAhead = planDayEquivalent - latestCompletedDay;
+      } else {
+        planDayEquivalent = 0;
+        daysAhead = -latestCompletedDay;
+      }
+    }
+
     let status = "On Track";
     let statusClass = "status-ontrack";
     if (latestCompletedDay > 0) {
-      if (runningActualCap >= plannedCompareCap * 1.01) {
+      if (goalReached || daysAhead >= 0.1 || runningActualCap >= plannedCompareCap * 1.01) {
         status = "Ahead";
         statusClass = "status-ahead";
-      } else if (runningActualCap < plannedCompareCap * 0.99) {
+      } else if (daysAhead <= -0.1 || runningActualCap < plannedCompareCap * 0.99) {
         status = "Behind";
         statusClass = "status-behind";
       }
@@ -237,6 +255,9 @@
       currentActualCap: runningActualCap,
       plannedCompareCap,
       compareDay,
+      planDayEquivalent,
+      daysAhead,
+      goalReached,
       totalProfit,
       targetProfit,
       currentStreak,
@@ -400,11 +421,80 @@
   // RENDERING: KPIs, GROWTH SVG CHART, 5-SOURCE BREAKDOWN & SCHEDULE TABLE
   // ==========================================================================
 
+  function formatDayCount(val) {
+    const rounded = Math.round(Math.abs(val) * 10) / 10;
+    const numStr =
+      Number.isInteger(rounded) || Math.abs(rounded - Math.round(rounded)) < 0.05
+        ? String(Math.round(rounded))
+        : rounded.toFixed(1);
+    return `${numStr} ${numStr === "1" ? "day" : "days"}`;
+  }
+
   function renderKPIs(s) {
     $("comp-actual-cap").textContent = fmt(s.currentActualCap);
     const capDiff = s.currentActualCap - s.plannedCompareCap;
     $("comp-planned-meta").textContent =
       `Day ${s.compareDay} Plan: ${fmt(s.plannedCompareCap)} (${fmt(capDiff, true)})`;
+
+    const pacePill = $("comp-pace-pill");
+    const paceMeta = $("comp-pace-meta");
+    const badge = $("comp-status-badge");
+
+    if (s.latestCompletedDay === 0) {
+      pacePill.hidden = true;
+      badge.textContent = "On Track";
+      badge.className = "status-badge status-ontrack";
+      paceMeta.textContent = "Consecutive days meeting daily target";
+    } else if (s.goalReached) {
+      pacePill.hidden = false;
+      pacePill.className = "pace-pill is-ahead";
+      pacePill.textContent =
+        s.daysAhead >= 0.1
+          ? `Goal Reached · ${formatDayCount(s.daysAhead)} early`
+          : "Goal Reached!";
+      pacePill.title = `${fmt(s.currentActualCap)} reached target ${fmt(comp.targetCapital)} on Day ${s.latestCompletedDay}`;
+      badge.textContent =
+        s.daysAhead >= 0.1 ? `${formatDayCount(s.daysAhead)} early` : "Goal Hit";
+      badge.className = "status-badge status-ahead";
+      paceMeta.textContent = `Target reached on Day ${s.latestCompletedDay} of ${comp.totalDays}`;
+    } else if (s.daysAhead >= 0.1) {
+      const aheadStr = formatDayCount(s.daysAhead);
+      const eqDayStr = formatDayCount(s.planDayEquivalent).replace(/ days?$/, "");
+      pacePill.hidden = false;
+      pacePill.className = "pace-pill is-ahead";
+      pacePill.textContent = `${aheadStr} ahead (Plan Day ${eqDayStr})`;
+      pacePill.title = `At original plan rate, ${fmt(s.currentActualCap)} is reached at Day ${eqDayStr} vs current Day ${s.latestCompletedDay}`;
+      badge.textContent = `${aheadStr} ahead`;
+      badge.className = "status-badge status-ahead";
+      paceMeta.textContent = `Balance matches Day ${eqDayStr} of original plan`;
+    } else if (s.daysAhead <= -0.1) {
+      const behindStr = formatDayCount(Math.abs(s.daysAhead));
+      const eqDayStr =
+        s.currentActualCap > 0
+          ? formatDayCount(Math.max(0, s.planDayEquivalent)).replace(/ days?$/, "")
+          : "0";
+      pacePill.hidden = false;
+      pacePill.className = "pace-pill is-behind";
+      pacePill.textContent =
+        s.currentActualCap <= 0
+          ? `${behindStr} behind (Capital ≤ 0)`
+          : `${behindStr} behind (Plan Day ${eqDayStr})`;
+      pacePill.title = `At original plan rate, ${fmt(s.currentActualCap)} corresponds to Day ${eqDayStr} vs current Day ${s.latestCompletedDay}`;
+      badge.textContent = `${behindStr} behind`;
+      badge.className = "status-badge status-behind";
+      paceMeta.textContent =
+        s.currentActualCap <= 0
+          ? "Capital ≤ 0 · recovery needed"
+          : `Balance matches Day ${eqDayStr} of original plan`;
+    } else {
+      pacePill.hidden = false;
+      pacePill.className = "pace-pill is-ontrack";
+      pacePill.textContent = `On Pace (Plan Day ${s.latestCompletedDay})`;
+      pacePill.title = `${fmt(s.currentActualCap)} is right on original Day ${s.latestCompletedDay} pace`;
+      badge.textContent = "On Track";
+      badge.className = "status-badge status-ontrack";
+      paceMeta.textContent = `On Day ${s.latestCompletedDay} original plan pace`;
+    }
 
     $("comp-total-profit").textContent = fmt(s.totalProfit, s.totalProfit !== 0);
     const pct = s.targetProfit > 0 ? (s.totalProfit / s.targetProfit) * 100 : 0;
@@ -421,9 +511,6 @@
     $("comp-days-meta").textContent = `${s.daysRemaining} remaining · ${rateLabel}`;
 
     $("comp-streak").textContent = `${s.currentStreak} ${s.currentStreak === 1 ? "day" : "days"}`;
-    const badge = $("comp-status-badge");
-    badge.textContent = s.status;
-    badge.className = `status-badge ${s.statusClass}`;
 
     const modeNote = $("comp-mode-note");
     if (comp.mode === "dynamic") {
