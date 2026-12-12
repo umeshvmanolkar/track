@@ -932,9 +932,36 @@ select:focus {
 .badge-withdrawal { background: var(--withdraw-bg); color: var(--withdraw); }
 .badge-deposit { background: var(--deposit-bg); color: var(--deposit); }
 
+.entry-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .entry-amount {
   font-weight: 700;
   font-size: 0.96rem;
+}
+
+.entry-del-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.entry-del-btn:hover {
+  color: var(--withdraw);
+  border-color: var(--withdraw);
+  background: var(--withdraw-bg);
 }
 
 .amt-earning { color: var(--earn); }

@@ -106,6 +106,7 @@
   let selectedType = "earning";
   let pendingGoalUpdate = null;
   let pendingReset = false;
+  let pendingDeleteId = null;
 
   function saveState() {
     try {
@@ -606,12 +607,24 @@
         badge.textContent =
           item.type === "earning" ? "Earning" : item.type === "withdrawal" ? "Withdrawal" : "Deposit";
 
+        const right = document.createElement("div");
+        right.className = "entry-right";
+
         const amtEl = document.createElement("span");
         amtEl.className = `entry-amount amt-${item.type}`;
         const signed = item.type === "withdrawal" ? -Number(item.amount) : Number(item.amount);
         amtEl.textContent = fmtMoney(signed, true);
 
-        row.append(badge, amtEl);
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "entry-del-btn";
+        delBtn.title = "Delete entry";
+        delBtn.setAttribute("aria-label", "Delete entry");
+        delBtn.textContent = "✕";
+        delBtn.addEventListener("click", () => requestDeleteEntry(item));
+
+        right.append(amtEl, delBtn);
+        row.append(badge, right);
         groupEl.appendChild(row);
       });
 
@@ -677,6 +690,18 @@
     $("save-goal-btn").classList.remove("has-changes");
   }
 
+  function requestDeleteEntry(item) {
+    pendingGoalUpdate = null;
+    pendingReset = false;
+    pendingDeleteId = item.id;
+    const label =
+      item.type === "earning" ? "Earning" : item.type === "withdrawal" ? "Withdrawal" : "Deposit";
+    $("goal-confirm-title").textContent = "Delete Entry?";
+    $("goal-confirm-btn").textContent = "Delete";
+    $("goal-confirm-text").textContent = `Delete ${label} of ${fmtMoney(item.amount)} on ${item.date}?`;
+    $("goal-confirm-modal").hidden = false;
+  }
+
   function setupGoalForm() {
     syncGoalInputsUI();
 
@@ -702,6 +727,7 @@
 
       pendingGoalUpdate = { goal: Number(g.toFixed(2)), goalDays: d };
       pendingReset = false;
+      pendingDeleteId = null;
       $("goal-confirm-title").textContent = "Update Goal Target?";
       $("goal-confirm-btn").textContent = "Confirm Save";
       $("goal-confirm-text").textContent =
@@ -713,6 +739,7 @@
       $("goal-confirm-modal").hidden = true;
       pendingGoalUpdate = null;
       pendingReset = false;
+      pendingDeleteId = null;
     };
 
     $("goal-cancel-btn").addEventListener("click", () => {
@@ -728,6 +755,16 @@
     });
 
     $("goal-confirm-btn").addEventListener("click", async () => {
+      if (pendingDeleteId) {
+        const targetId = pendingDeleteId;
+        state.entries = state.entries.filter((e) => e.id !== targetId);
+        saveState();
+        closeModal();
+        renderAll();
+        showToast("Entry deleted");
+        await pushToRepo("Delete entry", false);
+        return;
+      }
       if (pendingReset) {
         localStorage.removeItem(STORAGE_KEY);
         const seed = window.TRACKER_SEED || {};
@@ -875,6 +912,7 @@
 
     $("reset-data-btn").addEventListener("click", () => {
       pendingGoalUpdate = null;
+      pendingDeleteId = null;
       pendingReset = true;
       $("goal-confirm-title").textContent = "Clear All Data?";
       $("goal-confirm-btn").textContent = "Clear All";
