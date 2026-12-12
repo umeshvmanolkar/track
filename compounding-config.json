@@ -3,7 +3,7 @@
   "targetCapital": 100002,
   "totalDays": 60,
   "startDate": "2026-12-12",
-  "mode": "dynamic",
+  "mode": "fixed",
   "sourceNames": [
     "Source 1",
     "Source 2",
