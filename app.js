@@ -594,6 +594,15 @@
         s.className = "day-earn";
         s.textContent = `+${fmtMoney(dayEarn)}`;
         totals.appendChild(s);
+
+        const goal = Number(state.goal);
+        if (goal > 0) {
+          const pctEl = document.createElement("span");
+          pctEl.className = "day-target-pct";
+          pctEl.textContent = `${((dayEarn / goal) * 100).toFixed(2)}% target`;
+          pctEl.title = `${fmtMoney(dayEarn)} / ${fmtMoney(goal)} target`;
+          totals.appendChild(pctEl);
+        }
       }
       if (dayWith > 0) {
         const s = document.createElement("span");

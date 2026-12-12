@@ -945,6 +945,14 @@ select:focus {
 
 .day-earn { color: var(--earn); }
 .day-with { color: var(--withdraw); }
+.day-target-pct {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--earn-bg);
+  color: var(--earn);
+}
 
 .entry-row {
   padding: 11px 14px;
@@ -1345,7 +1353,7 @@ select:focus {
   width: 100%;
   border-collapse: collapse;
   font-size: 0.8rem;
-  min-width: 1060px;
+  min-width: 1120px;
 }
 
 .comp-table th,

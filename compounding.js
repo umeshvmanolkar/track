@@ -187,9 +187,14 @@
       loggedDays: 0
     }));
 
+    const totalProfit = runningActualCap - startCap;
+    const targetProfit = targetCap - startCap;
+
     rows.forEach((r) => {
       r.variance = r.hasEntry ? r.actualTotal - r.dailyTarget : null;
       r.metTarget = r.hasEntry ? r.actualTotal >= r.dailyTarget - 0.01 : null;
+      r.targetPctAchieved =
+        r.hasEntry && targetProfit > 0 ? (r.actualTotal / targetProfit) * 100 : null;
 
       if (r.hasEntry) {
         r.sources.forEach((val, idx) => {
@@ -232,8 +237,8 @@
       currentActualCap: runningActualCap,
       plannedCompareCap,
       compareDay,
-      totalProfit: runningActualCap - startCap,
-      targetProfit: targetCap - startCap,
+      totalProfit,
+      targetProfit,
       currentStreak,
       status,
       statusClass,
@@ -255,6 +260,7 @@
       "Daily Profit Target",
       "Per-Source Target",
       "Actual Daily Total",
+      "Target % Achieved",
       "Variance",
       "Cumulative Actual Capital"
     ]
@@ -270,6 +276,7 @@
         r.dailyTarget.toFixed(2),
         r.perSourceTarget.toFixed(2),
         r.actualTotal !== null ? r.actualTotal.toFixed(2) : "",
+        r.targetPctAchieved !== null ? `${r.targetPctAchieved.toFixed(2)}%` : "",
         r.variance !== null ? r.variance.toFixed(2) : "",
         r.cumActualCap !== null ? r.cumActualCap.toFixed(2) : ""
       ]
@@ -592,6 +599,7 @@
         <th>÷5 Target</th>
         ${comp.sourceNames.map((n) => `<th class="src-col">${escapeHTML(n)}</th>`).join("")}
         <th>Actual Total</th>
+        <th title="Daily profit achieved as % of overall Target Profit">Target %</th>
         <th>Variance</th>
         <th>Actual Cap</th>
       </tr>
@@ -679,6 +687,18 @@
         actTotalTd.textContent = "—";
       }
 
+      const targetPctTd = document.createElement("td");
+      targetPctTd.className = "bold-cell";
+      if (r.targetPctAchieved !== null) {
+        const sign = r.targetPctAchieved > 0 ? "+" : "";
+        targetPctTd.textContent = `${sign}${r.targetPctAchieved.toFixed(2)}%`;
+        targetPctTd.classList.add(r.targetPctAchieved >= 0 ? "amt-earning" : "amt-withdrawal");
+        targetPctTd.title = `${fmt(r.actualTotal)} / ${fmt(s.targetProfit)} overall target profit`;
+      } else {
+        targetPctTd.textContent = "—";
+        targetPctTd.classList.add("muted-cell");
+      }
+
       const varTd = document.createElement("td");
       if (r.hasEntry) {
         varTd.textContent = fmt(r.variance, r.variance !== 0);
@@ -691,7 +711,7 @@
       actCapTd.className = "bold-cell";
       actCapTd.textContent = r.cumActualCap !== null ? fmt(r.cumActualCap) : "—";
 
-      tr.append(actTotalTd, varTd, actCapTd);
+      tr.append(actTotalTd, targetPctTd, varTd, actCapTd);
       tbody.appendChild(tr);
     });
   }
