@@ -1690,3 +1690,85 @@ button.rule-dot:hover {
   border-color: var(--withdraw);
   color: var(--withdraw);
 }
+
+/* 24h Punishment Pause Banner & Locked Row */
+.rule-item.rule-penalty {
+  border-color: rgba(217, 119, 6, 0.35);
+}
+
+.rule-item.rule-penalty .rule-num {
+  background: var(--withdraw-bg);
+  border-color: transparent;
+  color: var(--withdraw);
+}
+
+.pause-banner {
+  margin-top: 10px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.pause-banner[hidden] {
+  display: none;
+}
+
+.pause-banner.is-active-pause {
+  background: var(--withdraw-bg);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: var(--withdraw);
+}
+
+.pause-banner.is-warning {
+  background: var(--withdraw-bg);
+  border: 1px dashed rgba(217, 119, 6, 0.45);
+  color: var(--withdraw);
+}
+
+.pause-banner.is-info {
+  background: var(--deposit-bg);
+  border: 1px solid rgba(79, 70, 229, 0.25);
+  color: var(--deposit);
+}
+
+.comp-table tr.is-pause-day td {
+  background: var(--withdraw-bg);
+}
+
+.comp-table tr.is-pause-day td.day-cell {
+  border-left: 3px solid var(--withdraw);
+  color: var(--withdraw);
+}
+
+.pause-chip {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 0.62rem;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--withdraw);
+  color: #ffffff;
+  vertical-align: middle;
+}
+
+.cell-input.cell-pause {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-muted);
+  border-style: dashed;
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.pause-rule-badge {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--withdraw-bg);
+  border: 1px solid rgba(217, 119, 6, 0.4);
+  color: var(--withdraw);
+}

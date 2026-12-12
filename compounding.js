@@ -90,19 +90,60 @@
     const totalDays = comp.totalDays;
     const fixedRate = Math.pow(targetCap / startCap, 1 / totalDays) - 1;
 
-    // 1. Fixed plan baseline + actual daily aggregation
+    // 1. Build calendar rows, inserting a 24h Punishment Pause day (₹0 earning, +1 calendar day)
+    // whenever 3 straight active days are marked "orange" (rules not followed).
     const rows = [];
-    let latestCompletedDay = 0;
+    const orangeStreakBefore = {};
+    let tradeStep = 0;
+    let calDay = 0;
+    let brokenStreak = 0;
+    let pauseNext = false;
+    let pauseCount = 0;
+    let latestCompletedCalDay = 0;
+    let latestCompletedTradeStep = 0;
     let runningActualCap = startCap;
     let daysCompleted = 0;
+    let prevFixedCap = startCap;
+    let highestMarkedCalDay = 0;
 
-    for (let d = 1; d <= totalDays; d++) {
-      const fixedPrevCap = startCap * Math.pow(1 + fixedRate, d - 1);
-      const fixedCap = startCap * Math.pow(1 + fixedRate, d);
+    while (tradeStep < totalDays && calDay < totalDays + 365) {
+      calDay += 1;
+      const dateISO = addDaysISO(comp.startDate, calDay - 1);
+
+      if (pauseNext) {
+        pauseNext = false;
+        brokenStreak = 0;
+        pauseCount += 1;
+        rows.push({
+          day: calDay,
+          tradeStep: null,
+          isPauseDay: true,
+          date: dateISO,
+          fixedCap: prevFixedCap,
+          fixedProfit: 0,
+          fixedPerSrc: 0,
+          plannedCap: prevFixedCap,
+          dailyTarget: 0,
+          perSourceTarget: 0,
+          sources: [null, null, null, null, null],
+          hasEntry: false,
+          actualTotal: null,
+          cumActualCap: null,
+          ruleStatus: ""
+        });
+        continue;
+      }
+
+      tradeStep += 1;
+      const fixedPrevCap = startCap * Math.pow(1 + fixedRate, tradeStep - 1);
+      const fixedCap = startCap * Math.pow(1 + fixedRate, tradeStep);
       const fixedProfit = fixedCap - fixedPrevCap;
       const fixedPerSrc = fixedProfit / 5;
+      prevFixedCap = fixedCap;
 
-      const rawSources = Array.isArray(comp.days[String(d)]) ? comp.days[String(d)] : [null, null, null, null, null];
+      const rawSources = Array.isArray(comp.days[String(calDay)])
+        ? comp.days[String(calDay)]
+        : [null, null, null, null, null];
       const sources = [0, 1, 2, 3, 4].map((i) => {
         const v = rawSources[i];
         return v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v);
@@ -113,13 +154,28 @@
 
       if (hasEntry) {
         daysCompleted += 1;
-        latestCompletedDay = d;
+        latestCompletedCalDay = calDay;
+        latestCompletedTradeStep = tradeStep;
         runningActualCap += actualTotal;
       }
 
+      orangeStreakBefore[calDay] = brokenStreak;
+      const ruleStatus = normalizeRuleVal(comp.rules[String(calDay)]);
+      if (ruleStatus) highestMarkedCalDay = calDay;
+      if (ruleStatus === "orange") {
+        brokenStreak += 1;
+        if (brokenStreak >= 3 && tradeStep < totalDays) {
+          pauseNext = true;
+        }
+      } else {
+        brokenStreak = 0;
+      }
+
       rows.push({
-        day: d,
-        date: addDaysISO(comp.startDate, d - 1),
+        day: calDay,
+        tradeStep,
+        isPauseDay: false,
+        date: dateISO,
         fixedCap,
         fixedProfit,
         fixedPerSrc,
@@ -129,55 +185,75 @@
         sources,
         hasEntry,
         actualTotal,
-        cumActualCap: hasEntry ? runningActualCap : null
+        cumActualCap: hasEntry ? runningActualCap : null,
+        ruleStatus
       });
     }
 
-    // 2. Dynamic recalculation ("Catch-Up Mode") for remaining days
-    // Proportionally scales remaining fixed-plan daily profits so earning more today
-    // strictly reduces all future daily ₹ targets (and earning less increases them),
-    // while still landing on targetCapital at Day totalDays.
-    const remainingDays = Math.max(0, totalDays - latestCompletedDay);
+    // Trailing un-paused orange streak up to latest logged/marked day (to warn at 2 straight)
+    let currentOrangeStreak = 0;
+    const scanEnd = Math.max(latestCompletedCalDay, highestMarkedCalDay);
+    for (let i = 0; i < scanEnd && i < rows.length; i++) {
+      const r = rows[i];
+      if (r.isPauseDay) {
+        currentOrangeStreak = 0;
+      } else if (r.ruleStatus === "orange") {
+        currentOrangeStreak += 1;
+      } else {
+        currentOrangeStreak = 0;
+      }
+    }
+
+    // 2. Dynamic recalculation ("Catch-Up Mode") for remaining active trading days
+    const remainingTradingDays = Math.max(0, totalDays - latestCompletedTradeStep);
     let activeRate = fixedRate;
     let dynamicWarning = false;
 
-    if (comp.mode === "dynamic" && remainingDays > 0) {
+    if (comp.mode === "dynamic" && remainingTradingDays > 0) {
       if (runningActualCap >= targetCap) {
         activeRate = 0;
-        for (let d = latestCompletedDay + 1; d <= totalDays; d++) {
-          const r = rows[d - 1];
+        for (let i = latestCompletedCalDay; i < rows.length; i++) {
+          const r = rows[i];
           r.plannedCap = runningActualCap;
           r.dailyTarget = 0;
           r.perSourceTarget = 0;
         }
       } else {
         if (runningActualCap > 0) {
-          activeRate = Math.pow(targetCap / runningActualCap, 1 / remainingDays) - 1;
+          activeRate = Math.pow(targetCap / runningActualCap, 1 / remainingTradingDays) - 1;
         } else {
           dynamicWarning = true;
         }
 
-        const fixedAnchorCap = latestCompletedDay > 0 ? rows[latestCompletedDay - 1].fixedCap : startCap;
+        const fixedAnchorCap =
+          latestCompletedCalDay > 0 ? rows[latestCompletedCalDay - 1].fixedCap : startCap;
         const fixedRemainingProfit = targetCap - fixedAnchorCap;
         const actualRemainingProfit = Math.max(0, targetCap - runningActualCap);
         const scale = fixedRemainingProfit > 0 ? actualRemainingProfit / fixedRemainingProfit : 1;
 
         let dynCap = runningActualCap;
-        for (let d = latestCompletedDay + 1; d <= totalDays; d++) {
-          const r = rows[d - 1];
-          const scaledProfit = r.fixedProfit * scale;
-          dynCap += scaledProfit;
-          r.plannedCap = dynCap;
-          r.dailyTarget = scaledProfit;
-          r.perSourceTarget = scaledProfit / 5;
+        for (let i = latestCompletedCalDay; i < rows.length; i++) {
+          const r = rows[i];
+          if (r.isPauseDay) {
+            r.plannedCap = dynCap;
+            r.dailyTarget = 0;
+            r.perSourceTarget = 0;
+          } else {
+            const scaledProfit = r.fixedProfit * scale;
+            dynCap += scaledProfit;
+            r.plannedCap = dynCap;
+            r.dailyTarget = scaledProfit;
+            r.perSourceTarget = scaledProfit / 5;
+          }
         }
       }
     }
 
     // 3. Variance & Streak & Source Analytics
     let currentStreak = 0;
-    for (let d = latestCompletedDay; d >= 1; d--) {
-      const r = rows[d - 1];
+    for (let i = latestCompletedCalDay - 1; i >= 0; i--) {
+      const r = rows[i];
+      if (r.isPauseDay) continue;
       if (!r.hasEntry) break;
       if (r.actualTotal >= r.fixedProfit - 0.01) currentStreak += 1;
       else break;
@@ -212,31 +288,36 @@
       }
     });
 
-    const activeDay = Math.min(totalDays, latestCompletedDay === totalDays ? totalDays : latestCompletedDay + 1);
-    const compareDay = latestCompletedDay > 0 ? latestCompletedDay : 1;
+    const totalScheduleDays = rows.length;
+    const activeDay = Math.min(
+      totalScheduleDays,
+      latestCompletedCalDay === totalScheduleDays ? totalScheduleDays : latestCompletedCalDay + 1
+    );
+    const activeRow = rows[activeDay - 1] || null;
+    const compareDay = latestCompletedCalDay > 0 ? latestCompletedCalDay : 1;
     const plannedCompareCap = rows[compareDay - 1] ? rows[compareDay - 1].fixedCap : startCap;
 
     // Schedule pace: compare current actual balance against original Fixed Plan curve C(t) = S * (1 + r)^t
     let planDayEquivalent = 0;
     let daysAhead = 0;
     let goalReached = false;
-    if (latestCompletedDay > 0 && fixedRate > 0) {
+    if (latestCompletedCalDay > 0 && fixedRate > 0) {
       if (runningActualCap >= targetCap) {
         goalReached = true;
         planDayEquivalent = totalDays;
-        daysAhead = totalDays - latestCompletedDay;
+        daysAhead = totalScheduleDays - latestCompletedCalDay;
       } else if (runningActualCap > 0) {
         planDayEquivalent = Math.log(runningActualCap / startCap) / Math.log(1 + fixedRate);
-        daysAhead = planDayEquivalent - latestCompletedDay;
+        daysAhead = planDayEquivalent - latestCompletedCalDay;
       } else {
         planDayEquivalent = 0;
-        daysAhead = -latestCompletedDay;
+        daysAhead = -latestCompletedCalDay;
       }
     }
 
     let status = "On Track";
     let statusClass = "status-ontrack";
-    if (latestCompletedDay > 0) {
+    if (latestCompletedCalDay > 0) {
       if (goalReached || daysAhead >= 0.1 || runningActualCap >= plannedCompareCap * 1.01) {
         status = "Ahead";
         statusClass = "status-ahead";
@@ -248,11 +329,17 @@
 
     return {
       rows,
+      totalScheduleDays,
+      pauseCount,
+      orangeStreakBefore,
+      currentOrangeStreak,
       fixedRate,
       activeRate,
       dynamicWarning,
-      latestCompletedDay,
+      latestCompletedDay: latestCompletedCalDay,
+      latestCompletedTradeStep,
       activeDay,
+      activeRow,
       daysCompleted,
       daysRemaining: totalDays - daysCompleted,
       currentActualCap: runningActualCap,
@@ -296,7 +383,7 @@
       [
         r.day,
         r.date || "",
-        ...r.sources.map((v) => (v !== null ? v.toFixed(2) : "")),
+        ...r.sources.map((v) => (!r.isPauseDay && v !== null ? v.toFixed(2) : "")),
         r.plannedCap.toFixed(2),
         r.dailyTarget.toFixed(2),
         r.perSourceTarget.toFixed(2),
@@ -304,7 +391,7 @@
         r.targetPctAchieved !== null ? `${r.targetPctAchieved.toFixed(2)}%` : "",
         r.variance !== null ? r.variance.toFixed(2) : "",
         r.cumActualCap !== null ? r.cumActualCap.toFixed(2) : "",
-        comp.rules[String(r.day)] || ""
+        r.isPauseDay ? "24h PAUSE" : (comp.rules[String(r.day)] || "")
       ]
         .map(esc)
         .join(",")
@@ -525,12 +612,16 @@
     $("comp-progress-pct").textContent = `${pct.toFixed(1)}%`;
     $("comp-progress-fill").style.width = `${clamped.toFixed(1)}%`;
 
-    $("comp-days-ratio").textContent = `${s.daysCompleted} / ${comp.totalDays}`;
+    $("comp-days-ratio").textContent =
+      s.pauseCount > 0 ? `${s.daysCompleted} / ${s.totalScheduleDays}` : `${s.daysCompleted} / ${comp.totalDays}`;
     const rateLabel =
       comp.mode === "dynamic"
         ? `Dynamic: ${(s.activeRate * 100).toFixed(2)}%/day`
         : `Fixed: ${(s.fixedRate * 100).toFixed(2)}%/day`;
-    $("comp-days-meta").textContent = `${s.daysRemaining} remaining · ${rateLabel}`;
+    $("comp-days-meta").textContent =
+      s.pauseCount > 0
+        ? `${s.daysRemaining} trading left · +${s.pauseCount} pause · ${rateLabel}`
+        : `${s.daysRemaining} remaining · ${rateLabel}`;
 
     $("comp-streak").textContent = `${s.currentStreak} ${s.currentStreak === 1 ? "day" : "days"}`;
 
@@ -571,7 +662,8 @@
     );
     const spanY = Math.max(1, maxY - minY);
 
-    const xOf = (day) => padL + (day / Math.max(1, comp.totalDays)) * plotW;
+    const spanDays = Math.max(1, s.totalScheduleDays || comp.totalDays);
+    const xOf = (day) => padL + (day / spanDays) * plotW;
     const yOf = (val) => padT + plotH - ((val - minY) / spanY) * plotH;
 
     const plannedPts = [`0,${comp.startCapital}`];
@@ -615,7 +707,7 @@
     }
 
     // X axis labels (Day 1, mid, end)
-    const tickDays = [0, Math.round(comp.totalDays / 3), Math.round((comp.totalDays * 2) / 3), comp.totalDays];
+    const tickDays = [0, Math.round(spanDays / 3), Math.round((spanDays * 2) / 3), spanDays];
     [...new Set(tickDays)].forEach((d) => {
       const txt = document.createElementNS(svgNS, "text");
       txt.setAttribute("x", xOf(d).toFixed(1));
@@ -719,13 +811,21 @@
     s.rows.forEach((r) => {
       const tr = document.createElement("tr");
       if (r.day === s.activeDay) tr.classList.add("is-active-day");
-      if (r.hasEntry) {
+      if (r.isPauseDay) {
+        tr.classList.add("is-pause-day");
+      } else if (r.hasEntry) {
         tr.classList.add(r.metTarget ? "is-day-met" : "is-day-missed");
       }
 
       const dayTd = document.createElement("td");
       dayTd.className = "sticky-col day-cell";
       dayTd.textContent = `D${r.day}`;
+      if (r.isPauseDay) {
+        const chip = document.createElement("span");
+        chip.className = "pause-chip";
+        chip.textContent = "PAUSE";
+        dayTd.appendChild(chip);
+      }
 
       const dateTd = document.createElement("td");
       dateTd.className = "muted-cell";
@@ -735,15 +835,20 @@
       planCapTd.textContent = fmt(r.plannedCap);
 
       const dailyTargetTd = document.createElement("td");
-      dailyTargetTd.textContent = fmt(r.dailyTarget);
+      if (r.isPauseDay) {
+        dailyTargetTd.className = "amt-withdrawal";
+        dailyTargetTd.textContent = "₹0.00 (24h Pause)";
+      } else {
+        dailyTargetTd.textContent = fmt(r.dailyTarget);
+      }
 
       const perSrcTd = document.createElement("td");
       perSrcTd.className = "muted-cell";
-      perSrcTd.textContent = fmt(r.perSourceTarget);
+      perSrcTd.textContent = r.isPauseDay ? "—" : fmt(r.perSourceTarget);
 
       tr.append(dayTd, dateTd, planCapTd, dailyTargetTd, perSrcTd);
 
-      // 5 editable source inputs
+      // 5 editable source inputs (locked on 24h Punishment Pause day)
       for (let idx = 0; idx < 5; idx++) {
         const td = document.createElement("td");
         td.className = "src-input-cell";
@@ -751,38 +856,48 @@
         inp.type = "number";
         inp.step = "0.01";
         inp.className = "cell-input";
-        inp.placeholder = Math.round(r.perSourceTarget).toString();
-        inp.value = r.sources[idx] !== null ? String(r.sources[idx]) : "";
-        inp.setAttribute("aria-label", `Day ${r.day} ${comp.sourceNames[idx]}`);
 
-        if (r.sources[idx] !== null) {
-          inp.classList.add(r.sources[idx] >= r.perSourceTarget - 0.01 ? "cell-met" : "cell-miss");
+        if (r.isPauseDay) {
+          inp.disabled = true;
+          inp.value = "";
+          inp.placeholder = "PAUSE";
+          inp.classList.add("cell-pause");
+          inp.title = "24h Punishment Pause — no trading allowed for 3 straight missed rule days";
+          inp.setAttribute("aria-label", `Day ${r.day} paused`);
+        } else {
+          inp.placeholder = Math.round(r.perSourceTarget).toString();
+          inp.value = r.sources[idx] !== null ? String(r.sources[idx]) : "";
+          inp.setAttribute("aria-label", `Day ${r.day} ${comp.sourceNames[idx]}`);
+
+          if (r.sources[idx] !== null) {
+            inp.classList.add(r.sources[idx] >= r.perSourceTarget - 0.01 ? "cell-met" : "cell-miss");
+          }
+
+          inp.addEventListener("change", () => {
+            const valStr = inp.value.trim();
+            const dayKey = String(r.day);
+            const curArr = Array.isArray(comp.days[dayKey])
+              ? [...comp.days[dayKey]]
+              : [null, null, null, null, null];
+
+            if (valStr === "") {
+              curArr[idx] = null;
+            } else {
+              const parsed = parseFloat(valStr);
+              curArr[idx] = Number.isNaN(parsed) ? null : Number(parsed.toFixed(2));
+            }
+
+            if (curArr.every((v) => v === null)) {
+              delete comp.days[dayKey];
+            } else {
+              comp.days[dayKey] = curArr;
+            }
+
+            saveCompLocal();
+            renderAllComp();
+            scheduleRepoPush(false);
+          });
         }
-
-        inp.addEventListener("change", () => {
-          const valStr = inp.value.trim();
-          const dayKey = String(r.day);
-          const curArr = Array.isArray(comp.days[dayKey])
-            ? [...comp.days[dayKey]]
-            : [null, null, null, null, null];
-
-          if (valStr === "") {
-            curArr[idx] = null;
-          } else {
-            const parsed = parseFloat(valStr);
-            curArr[idx] = Number.isNaN(parsed) ? null : Number(parsed.toFixed(2));
-          }
-
-          if (curArr.every((v) => v === null)) {
-            delete comp.days[dayKey];
-          } else {
-            comp.days[dayKey] = curArr;
-          }
-
-          saveCompLocal();
-          renderAllComp();
-          scheduleRepoPush(false);
-        });
 
         td.appendChild(inp);
         tr.appendChild(td);
@@ -790,7 +905,10 @@
 
       const actTotalTd = document.createElement("td");
       actTotalTd.className = "bold-cell";
-      if (r.hasEntry) {
+      if (r.isPauseDay) {
+        actTotalTd.textContent = "PAUSED";
+        actTotalTd.classList.add("amt-withdrawal");
+      } else if (r.hasEntry) {
         actTotalTd.textContent = fmt(r.actualTotal, r.actualTotal !== 0);
         actTotalTd.classList.add(r.actualTotal >= 0 ? "amt-earning" : "amt-withdrawal");
       } else {
@@ -799,7 +917,10 @@
 
       const targetPctTd = document.createElement("td");
       targetPctTd.className = "bold-cell";
-      if (r.targetPctAchieved !== null) {
+      if (r.isPauseDay) {
+        targetPctTd.textContent = "0.00%";
+        targetPctTd.classList.add("muted-cell");
+      } else if (r.targetPctAchieved !== null) {
         const sign = r.targetPctAchieved > 0 ? "+" : "";
         targetPctTd.textContent = `${sign}${r.targetPctAchieved.toFixed(2)}%`;
         targetPctTd.classList.add(r.targetPctAchieved >= 0 ? "amt-earning" : "amt-withdrawal");
@@ -810,7 +931,7 @@
       }
 
       const varTd = document.createElement("td");
-      if (r.hasEntry) {
+      if (!r.isPauseDay && r.hasEntry) {
         varTd.textContent = fmt(r.variance, r.variance !== 0);
         varTd.className = r.variance >= -0.01 ? "amt-earning" : "amt-withdrawal";
       } else {
@@ -819,56 +940,99 @@
 
       const actCapTd = document.createElement("td");
       actCapTd.className = "bold-cell";
-      actCapTd.textContent = r.cumActualCap !== null ? fmt(r.cumActualCap) : "—";
+      actCapTd.textContent = !r.isPauseDay && r.cumActualCap !== null ? fmt(r.cumActualCap) : "—";
 
       const ruleTd = document.createElement("td");
       ruleTd.className = "center-col rules-cell";
-      const ruleVal = normalizeRuleVal(comp.rules[String(r.day)]) || "gray";
-      const ruleBtn = document.createElement("button");
-      ruleBtn.type = "button";
-      ruleBtn.className = `rule-dot rule-dot--${ruleVal}`;
-      const ruleLabel =
-        ruleVal === "green"
-          ? `Day ${r.day}: Rules followed (Green) — tap to change`
-          : ruleVal === "orange"
-            ? `Day ${r.day}: Rules not followed (Orange) — tap to change`
-            : `Day ${r.day}: Rules not marked yet (Gray) — tap to mark`;
-      ruleBtn.title = ruleLabel;
-      ruleBtn.setAttribute("aria-label", ruleLabel);
-      ruleBtn.addEventListener("click", () => openRuleModal(r));
-      ruleTd.appendChild(ruleBtn);
+      if (r.isPauseDay) {
+        const badge = document.createElement("span");
+        badge.className = "pause-rule-badge";
+        badge.textContent = "24h Pause";
+        badge.title = "Mandatory 24h pause after 3 straight days of missed rules";
+        ruleTd.appendChild(badge);
+      } else {
+        const ruleVal = normalizeRuleVal(comp.rules[String(r.day)]) || "gray";
+        const ruleBtn = document.createElement("button");
+        ruleBtn.type = "button";
+        ruleBtn.className = `rule-dot rule-dot--${ruleVal}`;
+        const ruleLabel =
+          ruleVal === "green"
+            ? `Day ${r.day}: Rules followed (Green) — tap to change`
+            : ruleVal === "orange"
+              ? `Day ${r.day}: Rules not followed (Orange) — tap to change`
+              : `Day ${r.day}: Rules not marked yet (Gray) — tap to mark`;
+        ruleBtn.title = ruleLabel;
+        ruleBtn.setAttribute("aria-label", ruleLabel);
+        ruleBtn.addEventListener("click", () => openRuleModal(r, s));
+        ruleTd.appendChild(ruleBtn);
+      }
 
       tr.append(actTotalTd, targetPctTd, varTd, actCapTd, ruleTd);
       tbody.appendChild(tr);
     });
   }
 
-  function renderRulesSummary() {
+  function renderRulesSummary(s) {
     const pill = $("comp-rules-score");
-    if (!pill) return;
-    let followed = 0;
-    let missed = 0;
-    for (let d = 1; d <= comp.totalDays; d++) {
-      const val = normalizeRuleVal(comp.rules[String(d)]);
-      if (val === "green") followed += 1;
-      else if (val === "orange") missed += 1;
+    if (pill) {
+      let followed = 0;
+      let missed = 0;
+      s.rows.forEach((r) => {
+        if (r.isPauseDay) return;
+        if (r.ruleStatus === "green") followed += 1;
+        else if (r.ruleStatus === "orange") missed += 1;
+      });
+      if (followed + missed === 0 && s.pauseCount === 0) {
+        pill.hidden = true;
+      } else {
+        pill.hidden = false;
+        pill.textContent =
+          s.pauseCount > 0
+            ? `${followed} followed · ${missed} missed · ${s.pauseCount} pause`
+            : `${followed} followed · ${missed} missed`;
+      }
     }
-    if (followed + missed === 0) {
-      pill.hidden = true;
-      return;
+
+    const banner = $("comp-pause-banner");
+    if (!banner) return;
+    if (s.activeRow && s.activeRow.isPauseDay) {
+      banner.hidden = false;
+      banner.className = "pause-banner is-active-pause";
+      banner.textContent =
+        `24h Punishment Pause Active (Day ${s.activeRow.day}): 3 straight missed-rule days locked today at ₹0 trading and extended your target timeline to ${s.totalScheduleDays} days (+${s.pauseCount}). Resume on Day ${s.activeRow.day + 1}.`;
+    } else if (s.currentOrangeStreak >= 2) {
+      banner.hidden = false;
+      banner.className = "pause-banner is-warning";
+      banner.textContent =
+        "Discipline Warning: 2 straight days with missed rules — 1 more missed day triggers a mandatory 24h pause (₹0 trading) and adds +1 day to your target.";
+    } else if (s.pauseCount > 0) {
+      banner.hidden = false;
+      banner.className = "pause-banner is-info";
+      banner.textContent =
+        `Punishment schedule active: ${s.pauseCount} mandatory 24h pause ${s.pauseCount === 1 ? "day" : "days"} added → ${s.totalScheduleDays}-day total timeline (${comp.totalDays} trading + ${s.pauseCount} pause).`;
+    } else {
+      banner.hidden = true;
     }
-    pill.hidden = false;
-    pill.textContent = `${followed} followed · ${missed} missed`;
   }
 
-  function openRuleModal(row) {
+  function openRuleModal(row, schedule) {
     pendingRuleDay = row.day;
     const modal = $("rule-confirm-modal");
     const curVal = normalizeRuleVal(comp.rules[String(row.day)]);
+    const streakBefore = (schedule && schedule.orangeStreakBefore[row.day]) || 0;
+    const willTriggerPause = streakBefore >= 2 && row.tradeStep && row.tradeStep < comp.totalDays;
+
     $("rule-confirm-title").textContent = `Day ${row.day}${row.date ? ` (${row.date})` : ""} — Followed Rules?`;
-    $("rule-confirm-text").textContent = curVal
-      ? `Current mark: ${curVal === "green" ? "Followed (Green)" : "Not Followed (Orange)"}. Confirm a new status below:`
-      : "Confirm whether you followed all your trading & risk rules on this day:";
+    if (willTriggerPause && curVal !== "orange") {
+      $("rule-confirm-text").textContent =
+        `Heads up: 2 straight days before Day ${row.day} were missed. Confirming Orange makes 3 straight days — Day ${row.day + 1} will lock as a 24h Pause (₹0) and add +1 day to your target!`;
+    } else if (curVal) {
+      $("rule-confirm-text").textContent =
+        `Current mark: ${curVal === "green" ? "Followed (Green)" : "Not Followed (Orange)"}. Confirm a new status below:`;
+    } else {
+      $("rule-confirm-text").textContent =
+        "Confirm whether you followed all your trading & risk rules on this day:";
+    }
     $("rule-mark-clear").hidden = !curVal;
     modal.hidden = false;
   }
@@ -929,7 +1093,7 @@
   function renderAllComp() {
     const schedule = computeSchedule();
     renderKPIs(schedule);
-    renderRulesSummary();
+    renderRulesSummary(schedule);
     renderGrowthChart(schedule);
     renderSourceBreakdown(schedule);
     renderScheduleTable(schedule);

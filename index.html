@@ -56,6 +56,8 @@
         <button type="button" class="ghost-btn rules-toggle-btn" id="rules-toggle-btn" aria-expanded="true">Hide Rules ▴</button>
       </div>
 
+      <div id="comp-pause-banner" class="pause-banner" hidden></div>
+
       <ol class="rules-grid" id="rules-list">
         <li class="rule-item rule-core">
           <span class="rule-num">01</span>
@@ -111,6 +113,13 @@
           <div>
             <strong>Stick to ÷5 per-source limits</strong>
             <span>Let Dynamic Catch-Up lower tomorrow's load naturally when ahead.</span>
+          </div>
+        </li>
+        <li class="rule-item rule-penalty">
+          <span class="rule-num">09</span>
+          <div>
+            <strong>3 missed days = mandatory 24h pause</strong>
+            <span>3 straight orange days lock the next day at ₹0 trading and add +1 day to your target.</span>
           </div>
         </li>
       </ol>
