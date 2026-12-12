@@ -107,6 +107,10 @@
   let pendingGoalUpdate = null;
   let pendingReset = false;
   let pendingDeleteId = null;
+  let pendingCustomConfirm = null;
+  const syncPullListeners = [];
+  const syncPushListeners = [];
+  const currencyListeners = [];
 
   function saveState() {
     try {
@@ -330,6 +334,9 @@
         if (!quiet) showToast(`Synced ${state.entries.length} entries from GitHub`);
       } else {
         setSyncPill("off", "GitHub Sync");
+      }
+      for (const fn of syncPullListeners) {
+        await fn({ quiet });
       }
     } catch (err) {
       setSyncPill("error", "Sync Error");
@@ -740,6 +747,7 @@
       pendingGoalUpdate = null;
       pendingReset = false;
       pendingDeleteId = null;
+      pendingCustomConfirm = null;
     };
 
     $("goal-cancel-btn").addEventListener("click", () => {
@@ -755,6 +763,12 @@
     });
 
     $("goal-confirm-btn").addEventListener("click", async () => {
+      if (pendingCustomConfirm) {
+        const fn = pendingCustomConfirm;
+        closeModal();
+        await fn();
+        return;
+      }
       if (pendingDeleteId) {
         const targetId = pendingDeleteId;
         state.entries = state.entries.filter((e) => e.id !== targetId);
@@ -834,7 +848,10 @@
       modal.hidden = true;
       if (syncConfig.token) {
         await pushToRepo("Sync local Track data", true);
-        showToast("Connected & synced to track-data.csv on GitHub!");
+        for (const fn of syncPushListeners) {
+          await fn();
+        }
+        showToast("Connected & synced to GitHub!");
       } else {
         setSyncPill("off", "GitHub Sync");
         showToast("Saved without token (read-only mode)");
@@ -883,6 +900,7 @@
       state.currency = e.target.value;
       saveState();
       renderAll();
+      currencyListeners.forEach((fn) => fn(state.currency));
       await pushToRepo("Update currency", true);
     });
 
@@ -957,6 +975,29 @@
       e.target.value = "";
     });
   }
+
+  window.TrackApp = {
+    getCurrency: () => state.currency || "₹",
+    fmtMoney,
+    showToast,
+    hasSyncToken: () => Boolean(syncConfig.token && syncConfig.repo),
+    fetchRepoFileText,
+    putRepoFileText,
+    setSyncPill,
+    onSyncPull: (fn) => syncPullListeners.push(fn),
+    onSyncPush: (fn) => syncPushListeners.push(fn),
+    onCurrencyChange: (fn) => currencyListeners.push(fn),
+    openConfirm: ({ title, text, confirmLabel = "Confirm", onConfirm }) => {
+      pendingGoalUpdate = null;
+      pendingReset = false;
+      pendingDeleteId = null;
+      pendingCustomConfirm = onConfirm;
+      $("goal-confirm-title").textContent = title;
+      $("goal-confirm-text").textContent = text;
+      $("goal-confirm-btn").textContent = confirmLabel;
+      $("goal-confirm-modal").hidden = false;
+    }
+  };
 
   setupForm();
   setupGoalForm();

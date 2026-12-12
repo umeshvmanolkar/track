@@ -15,7 +15,7 @@
         <div class="brand-mark" aria-hidden="true">₹</div>
         <div>
           <h1>Track</h1>
-          <p class="subtitle">Daily earnings, withdrawals &amp; gains</p>
+          <p class="subtitle">5-source compounding &amp; daily earnings</p>
         </div>
       </div>
 
@@ -39,195 +39,354 @@
       </div>
     </header>
 
-    <!-- Summary Cards -->
-    <section class="stats-grid" aria-label="Summary">
-      <article class="stat-card stat-balance">
-        <span class="stat-label">Available Balance</span>
-        <strong class="stat-value" id="stat-balance">₹0.00</strong>
-        <span class="stat-meta" id="stat-capital-meta">Deposits: ₹0.00</span>
-      </article>
+    <!-- Primary Navigation Tabs -->
+    <nav class="view-tabs" aria-label="Tracker Views">
+      <button type="button" class="view-tab is-active" data-view="compounding">30-Day Compounding (5 Sources)</button>
+      <button type="button" class="view-tab" data-view="ledger">General Ledger &amp; Withdrawals</button>
+    </nav>
 
-      <article class="stat-card stat-earned">
-        <span class="stat-label">Total Earned</span>
-        <strong class="stat-value" id="stat-earned">₹0.00</strong>
-        <span class="stat-meta" id="stat-today-meta">Today: ₹0.00</span>
-      </article>
+    <!-- ================================================================
+         VIEW 1: 30-DAY 5-SOURCE DAILY COMPOUNDING TRACKER
+         ================================================================ -->
+    <div id="view-compounding" class="view-section">
+      <!-- 1. Top Summary KPI Cards -->
+      <section class="comp-kpi-grid" aria-label="Compounding Summary">
+        <article class="stat-card stat-balance">
+          <span class="stat-label">Actual vs Planned Capital</span>
+          <strong class="stat-value" id="comp-actual-cap">₹5,000.00</strong>
+          <span class="stat-meta" id="comp-planned-meta">Day 1 Plan: ₹5,416.05</span>
+        </article>
 
-      <article class="stat-card stat-withdrawn">
-        <span class="stat-label">Total Withdrawn</span>
-        <strong class="stat-value" id="stat-withdrawn">₹0.00</strong>
-        <span class="stat-meta" id="stat-month-meta">This month earned: ₹0.00</span>
-      </article>
-    </section>
-
-    <!-- Goal Progress Bar + Daily / Weekly / Monthly Gains (%) -->
-    <section class="panel performance-panel" aria-label="Goal Progress and Gains">
-      <div class="progress-block">
-        <div class="progress-head">
-          <div>
-            <h2 class="progress-title">Earning Goal Progress</h2>
-            <p class="progress-sub" id="progress-summary">₹0.00 / ₹50,000.00 · 30 days</p>
-          </div>
-
-          <form class="goal-controls" id="goal-form">
-            <div class="goal-field">
-              <label for="goal-input">Target</label>
-              <input
-                type="number"
-                id="goal-input"
-                class="goal-input"
-                min="1"
-                step="100"
-                required
-              />
+        <article class="stat-card stat-earned">
+          <span class="stat-label">Profit vs Target Profit</span>
+          <strong class="stat-value" id="comp-total-profit">₹0.00</strong>
+          <span class="stat-meta" id="comp-profit-meta">Target Profit: ₹50,000.00</span>
+          <div class="mini-progress-row">
+            <div class="progress-track">
+              <div class="progress-fill" id="comp-progress-fill"></div>
             </div>
-
-            <div class="goal-field">
-              <label for="goal-days-input">Days</label>
-              <input
-                type="number"
-                id="goal-days-input"
-                class="goal-days-input"
-                min="1"
-                step="1"
-                required
-              />
-            </div>
-
-            <button type="submit" class="save-goal-btn" id="save-goal-btn">Save</button>
-          </form>
-        </div>
-
-        <div class="progress-bar-row">
-          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
-            <div class="progress-fill" id="progress-fill"></div>
+            <span class="mini-pct" id="comp-progress-pct">0.0%</span>
           </div>
-          <span class="progress-pct" id="progress-pct">0.0%</span>
-        </div>
+        </article>
 
-        <div class="required-target-banner" id="required-target-banner">
-          <div class="req-left">
-            <span class="req-label">Required Daily Target</span>
-            <span class="req-meta" id="req-daily-meta">30 days left · ₹50,000.00 remaining</span>
+        <article class="stat-card">
+          <span class="stat-label">Days Completed</span>
+          <strong class="stat-value" id="comp-days-ratio">0 / 30</strong>
+          <span class="stat-meta" id="comp-days-meta">30 remaining · Fixed: 8.32%/day</span>
+        </article>
+
+        <article class="stat-card stat-withdrawn">
+          <div class="kpi-head-row">
+            <span class="stat-label">Streak &amp; Status</span>
+            <span class="status-badge status-ontrack" id="comp-status-badge">On Track</span>
           </div>
-          <div class="req-right">
-            <strong class="req-amount" id="req-daily-amt">₹1,666.67 / day</strong>
-            <span class="gain-badge is-neutral" id="req-daily-pct">—</span>
-          </div>
-        </div>
-      </div>
-
-      <div class="gains-grid" aria-label="Periodic Gains">
-        <div class="gain-card">
-          <div class="gain-top">
-            <span class="gain-period">Daily Gain</span>
-            <span class="gain-badge" id="gain-daily-pct">—</span>
-          </div>
-          <strong class="gain-amount" id="gain-daily-amt">₹0.00</strong>
-          <span class="gain-hint" id="gain-daily-hint">Today's earnings</span>
-        </div>
-
-        <div class="gain-card">
-          <div class="gain-top">
-            <span class="gain-period">Weekly Gain</span>
-            <span class="gain-badge" id="gain-weekly-pct">—</span>
-          </div>
-          <strong class="gain-amount" id="gain-weekly-amt">₹0.00</strong>
-          <span class="gain-hint" id="gain-weekly-hint">Mon – Today</span>
-        </div>
-
-        <div class="gain-card">
-          <div class="gain-top">
-            <span class="gain-period">Monthly Gain</span>
-            <span class="gain-badge" id="gain-monthly-pct">—</span>
-          </div>
-          <strong class="gain-amount" id="gain-monthly-amt">₹0.00</strong>
-          <span class="gain-hint" id="gain-monthly-hint">This month</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Main Layout: Add Entry + Chart + Ledger -->
-    <div class="main-grid">
-      <!-- Left Column: Simple Add Form -->
-      <section class="panel form-panel" aria-label="Add Entry">
-        <div class="panel-head">
-          <h2>Add Entry</h2>
-        </div>
-
-        <form id="entry-form">
-          <div class="type-switch" role="radiogroup" aria-label="Entry type">
-            <button type="button" class="type-pill is-active" data-type="earning">+ Earning</button>
-            <button type="button" class="type-pill" data-type="withdrawal">- Withdraw</button>
-            <button type="button" class="type-pill" data-type="deposit">+ Deposit</button>
-          </div>
-
-          <div class="field-row">
-            <div class="field">
-              <label for="entry-amount">Amount</label>
-              <input
-                type="number"
-                id="entry-amount"
-                step="0.01"
-                min="0.01"
-                placeholder="0.00"
-                required
-              />
-            </div>
-
-            <div class="field">
-              <label for="entry-date">Date</label>
-              <input type="date" id="entry-date" required />
-            </div>
-          </div>
-
-          <button type="submit" class="primary-btn" id="submit-btn">Save Entry</button>
-        </form>
+          <strong class="stat-value" id="comp-streak">0 days</strong>
+          <span class="stat-meta">Consecutive days meeting daily target</span>
+        </article>
       </section>
 
-      <!-- Right Column: Chart + Daily Ledger -->
-      <div class="right-col">
-        <!-- 14-Day Daily Bar Chart -->
-        <section class="panel chart-panel" aria-label="Daily Trend">
+      <!-- 2. Mode Toggle, Plan Settings & Actions -->
+      <section class="panel comp-toolbar-panel" aria-label="Compounding Controls">
+        <div class="comp-toolbar-top">
+          <div class="mode-group">
+            <div class="mode-switch" role="group" aria-label="Target calculation mode">
+              <button type="button" class="mode-pill is-active" data-mode="fixed">Fixed Plan</button>
+              <button type="button" class="mode-pill" data-mode="dynamic">Dynamic Catch-Up</button>
+            </div>
+            <p class="mode-note" id="comp-mode-note"></p>
+          </div>
+
+          <div class="comp-actions">
+            <button type="button" class="ghost-btn" id="comp-settings-toggle">Plan Settings ▾</button>
+            <button type="button" class="ghost-btn" id="comp-export-csv-btn">Export CSV</button>
+            <button type="button" class="ghost-btn" id="comp-reset-btn">New Cycle</button>
+          </div>
+        </div>
+
+        <div id="comp-settings-body" class="comp-settings-body" hidden>
+          <form id="comp-settings-form" class="comp-settings-form">
+            <div class="settings-grid">
+              <div class="field">
+                <label for="comp-start-cap">Starting Capital</label>
+                <input type="number" id="comp-start-cap" min="1" step="100" required />
+              </div>
+              <div class="field">
+                <label for="comp-target-cap">Target Capital</label>
+                <input type="number" id="comp-target-cap" min="2" step="100" required />
+              </div>
+              <div class="field">
+                <label for="comp-days">Duration (Days)</label>
+                <input type="number" id="comp-days" min="1" max="3650" step="1" required />
+              </div>
+              <div class="field">
+                <label for="comp-start-date">Start Date (Optional)</label>
+                <input type="date" id="comp-start-date" />
+              </div>
+            </div>
+
+            <div class="sources-name-grid">
+              <div class="field">
+                <label for="comp-src-1">Source 1 Name</label>
+                <input type="text" id="comp-src-1" maxlength="24" required />
+              </div>
+              <div class="field">
+                <label for="comp-src-2">Source 2 Name</label>
+                <input type="text" id="comp-src-2" maxlength="24" required />
+              </div>
+              <div class="field">
+                <label for="comp-src-3">Source 3 Name</label>
+                <input type="text" id="comp-src-3" maxlength="24" required />
+              </div>
+              <div class="field">
+                <label for="comp-src-4">Source 4 Name</label>
+                <input type="text" id="comp-src-4" maxlength="24" required />
+              </div>
+              <div class="field">
+                <label for="comp-src-5">Source 5 Name</label>
+                <input type="text" id="comp-src-5" maxlength="24" required />
+              </div>
+            </div>
+
+            <div class="settings-footer">
+              <button type="submit" class="primary-btn save-plan-btn">Save Plan Settings</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- 3. Analytics: Growth Curve + 5-Source Breakdown -->
+      <div class="analytics-grid">
+        <section class="panel" aria-label="Growth Chart">
           <div class="panel-head">
-            <h2>Last 14 Active Days</h2>
+            <h2>Capital Growth Curve</h2>
             <div class="chart-legend">
-              <span class="legend-item"><i class="dot dot-earn"></i>Earned</span>
-              <span class="legend-item"><i class="dot dot-with"></i>Withdrawn</span>
+              <span class="legend-item"><i class="dot dot-plan"></i>Planned</span>
+              <span class="legend-item"><i class="dot dot-earn"></i>Actual</span>
             </div>
           </div>
-          <div id="chart-container" class="chart-container"></div>
+          <div id="comp-growth-chart" class="growth-chart-wrap"></div>
         </section>
 
-        <!-- Daily Entries Ledger -->
-        <section class="panel ledger-panel" aria-label="Daily Entries">
-          <div class="panel-head wrap-head">
-            <h2>Daily History</h2>
-            <div class="backup-actions">
-              <button type="button" class="ghost-btn" id="export-csv-btn">CSV</button>
-              <button type="button" class="ghost-btn" id="export-json-btn">Export</button>
-              <label class="ghost-btn file-btn">
-                Import
-                <input type="file" id="import-json-input" accept=".json,application/json" hidden />
-              </label>
-              <button type="button" class="ghost-btn" id="reset-data-btn">Reset</button>
+        <section class="panel" aria-label="5-Source Breakdown">
+          <div class="panel-head">
+            <h2>5-Source Contribution &amp; Win Rate</h2>
+          </div>
+          <div id="comp-source-breakdown" class="source-breakdown-list"></div>
+        </section>
+      </div>
+
+      <!-- 4. Daily 5-Source Log & Schedule Table -->
+      <section class="panel table-panel" aria-label="Daily 5-Source Schedule">
+        <div class="panel-head wrap-head">
+          <div>
+            <h2>Daily 5-Source Log &amp; Schedule</h2>
+            <p class="table-sub">Enter actual profit/loss per source — totals, variance &amp; cumulative capital update automatically.</p>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table class="comp-table">
+            <thead id="comp-table-head"></thead>
+            <tbody id="comp-table-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================================================================
+         VIEW 2: EXISTING GENERAL LEDGER & WITHDRAWALS TRACKER
+         ================================================================ -->
+    <div id="view-ledger" class="view-section" hidden>
+      <!-- Summary Cards -->
+      <section class="stats-grid" aria-label="Summary">
+        <article class="stat-card stat-balance">
+          <span class="stat-label">Available Balance</span>
+          <strong class="stat-value" id="stat-balance">₹0.00</strong>
+          <span class="stat-meta" id="stat-capital-meta">Deposits: ₹0.00</span>
+        </article>
+
+        <article class="stat-card stat-earned">
+          <span class="stat-label">Total Earned</span>
+          <strong class="stat-value" id="stat-earned">₹0.00</strong>
+          <span class="stat-meta" id="stat-today-meta">Today: ₹0.00</span>
+        </article>
+
+        <article class="stat-card stat-withdrawn">
+          <span class="stat-label">Total Withdrawn</span>
+          <strong class="stat-value" id="stat-withdrawn">₹0.00</strong>
+          <span class="stat-meta" id="stat-month-meta">This month earned: ₹0.00</span>
+        </article>
+      </section>
+
+      <!-- Goal Progress Bar + Daily / Weekly / Monthly Gains (%) -->
+      <section class="panel performance-panel" aria-label="Goal Progress and Gains">
+        <div class="progress-block">
+          <div class="progress-head">
+            <div>
+              <h2 class="progress-title">Earning Goal Progress</h2>
+              <p class="progress-sub" id="progress-summary">₹0.00 / ₹50,000.00 · 30 days</p>
+            </div>
+
+            <form class="goal-controls" id="goal-form">
+              <div class="goal-field">
+                <label for="goal-input">Target</label>
+                <input
+                  type="number"
+                  id="goal-input"
+                  class="goal-input"
+                  min="1"
+                  step="100"
+                  required
+                />
+              </div>
+
+              <div class="goal-field">
+                <label for="goal-days-input">Days</label>
+                <input
+                  type="number"
+                  id="goal-days-input"
+                  class="goal-days-input"
+                  min="1"
+                  step="1"
+                  required
+                />
+              </div>
+
+              <button type="submit" class="save-goal-btn" id="save-goal-btn">Save</button>
+            </form>
+          </div>
+
+          <div class="progress-bar-row">
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-track">
+              <div class="progress-fill" id="progress-fill"></div>
+            </div>
+            <span class="progress-pct" id="progress-pct">0.0%</span>
+          </div>
+
+          <div class="required-target-banner" id="required-target-banner">
+            <div class="req-left">
+              <span class="req-label">Required Daily Target</span>
+              <span class="req-meta" id="req-daily-meta">30 days left · ₹50,000.00 remaining</span>
+            </div>
+            <div class="req-right">
+              <strong class="req-amount" id="req-daily-amt">₹1,666.67 / day</strong>
+              <span class="gain-badge is-neutral" id="req-daily-pct">—</span>
             </div>
           </div>
+        </div>
 
-          <!-- Filters -->
-          <div class="filters-bar">
-            <select id="filter-type" aria-label="Filter by type">
-              <option value="all">All Types</option>
-              <option value="earning">Earnings Only</option>
-              <option value="withdrawal">Withdrawals Only</option>
-              <option value="deposit">Deposits Only</option>
-            </select>
-
-            <input type="month" id="filter-month" aria-label="Filter by month" />
+        <div class="gains-grid" aria-label="Periodic Gains">
+          <div class="gain-card">
+            <div class="gain-top">
+              <span class="gain-period">Daily Gain</span>
+              <span class="gain-badge" id="gain-daily-pct">—</span>
+            </div>
+            <strong class="gain-amount" id="gain-daily-amt">₹0.00</strong>
+            <span class="gain-hint" id="gain-daily-hint">Today's earnings</span>
           </div>
 
-          <div id="ledger-list" class="ledger-list"></div>
+          <div class="gain-card">
+            <div class="gain-top">
+              <span class="gain-period">Weekly Gain</span>
+              <span class="gain-badge" id="gain-weekly-pct">—</span>
+            </div>
+            <strong class="gain-amount" id="gain-weekly-amt">₹0.00</strong>
+            <span class="gain-hint" id="gain-weekly-hint">Mon – Today</span>
+          </div>
+
+          <div class="gain-card">
+            <div class="gain-top">
+              <span class="gain-period">Monthly Gain</span>
+              <span class="gain-badge" id="gain-monthly-pct">—</span>
+            </div>
+            <strong class="gain-amount" id="gain-monthly-amt">₹0.00</strong>
+            <span class="gain-hint" id="gain-monthly-hint">This month</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Main Layout: Add Entry + Chart + Ledger -->
+      <div class="main-grid">
+        <!-- Left Column: Simple Add Form -->
+        <section class="panel form-panel" aria-label="Add Entry">
+          <div class="panel-head">
+            <h2>Add Entry</h2>
+          </div>
+
+          <form id="entry-form">
+            <div class="type-switch" role="radiogroup" aria-label="Entry type">
+              <button type="button" class="type-pill is-active" data-type="earning">+ Earning</button>
+              <button type="button" class="type-pill" data-type="withdrawal">- Withdraw</button>
+              <button type="button" class="type-pill" data-type="deposit">+ Deposit</button>
+            </div>
+
+            <div class="field-row">
+              <div class="field">
+                <label for="entry-amount">Amount</label>
+                <input
+                  type="number"
+                  id="entry-amount"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="0.00"
+                  required
+                />
+              </div>
+
+              <div class="field">
+                <label for="entry-date">Date</label>
+                <input type="date" id="entry-date" required />
+              </div>
+            </div>
+
+            <button type="submit" class="primary-btn" id="submit-btn">Save Entry</button>
+          </form>
         </section>
+
+        <!-- Right Column: Chart + Daily Ledger -->
+        <div class="right-col">
+          <!-- 14-Day Daily Bar Chart -->
+          <section class="panel chart-panel" aria-label="Daily Trend">
+            <div class="panel-head">
+              <h2>Last 14 Active Days</h2>
+              <div class="chart-legend">
+                <span class="legend-item"><i class="dot dot-earn"></i>Earned</span>
+                <span class="legend-item"><i class="dot dot-with"></i>Withdrawn</span>
+              </div>
+            </div>
+            <div id="chart-container" class="chart-container"></div>
+          </section>
+
+          <!-- Daily Entries Ledger -->
+          <section class="panel ledger-panel" aria-label="Daily Entries">
+            <div class="panel-head wrap-head">
+              <h2>Daily History</h2>
+              <div class="backup-actions">
+                <button type="button" class="ghost-btn" id="export-csv-btn">CSV</button>
+                <button type="button" class="ghost-btn" id="export-json-btn">Export</button>
+                <label class="ghost-btn file-btn">
+                  Import
+                  <input type="file" id="import-json-input" accept=".json,application/json" hidden />
+                </label>
+                <button type="button" class="ghost-btn" id="reset-data-btn">Reset</button>
+              </div>
+            </div>
+
+            <!-- Filters -->
+            <div class="filters-bar">
+              <select id="filter-type" aria-label="Filter by type">
+                <option value="all">All Types</option>
+                <option value="earning">Earnings Only</option>
+                <option value="withdrawal">Withdrawals Only</option>
+                <option value="deposit">Deposits Only</option>
+              </select>
+
+              <input type="month" id="filter-month" aria-label="Filter by month" />
+            </div>
+
+            <div id="ledger-list" class="ledger-list"></div>
+          </section>
+        </div>
       </div>
     </div>
   </div>
@@ -240,7 +399,7 @@
         <button type="button" class="ghost-btn" id="sync-close-btn">✕</button>
       </div>
       <p class="sync-desc">
-        Data is stored in <strong>track-data.csv</strong> (Excel-compatible) in your GitHub repo so laptop &amp; mobile stay in sync.
+        Data is stored in CSV sheets (<strong>compounding-data.csv</strong> &amp; <strong>track-data.csv</strong>) in your GitHub repo so laptop &amp; mobile stay in sync.
       </p>
 
       <form id="sync-form" class="sync-form">
@@ -279,7 +438,7 @@
     </div>
   </div>
 
-  <!-- Confirmation Modal for Saving Target & Days -->
+  <!-- Confirmation Modal -->
   <div class="modal-backdrop" id="goal-confirm-modal" hidden role="dialog" aria-modal="true" aria-labelledby="goal-confirm-title">
     <div class="confirm-card">
       <h3 id="goal-confirm-title">Update Goal Target?</h3>
@@ -295,5 +454,6 @@
 
   <script src="./data.js"></script>
   <script src="./app.js"></script>
+  <script src="./compounding.js"></script>
 </body>
 </html>

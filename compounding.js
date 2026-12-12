@@ -1,0 +1,834 @@
+(function () {
+  "use strict";
+
+  const COMP_STORAGE_KEY = "track_compounding_v1";
+  const COMP_CSV_PATH = "compounding-data.csv";
+  const COMP_CFG_PATH = "compounding-config.json";
+
+  const $ = (id) => document.getElementById(id);
+
+  const DEFAULT_CONFIG = {
+    startCapital: 5000,
+    targetCapital: 55000,
+    totalDays: 30,
+    startDate: "",
+    mode: "fixed",
+    sourceNames: ["Source 1", "Source 2", "Source 3", "Source 4", "Source 5"]
+  };
+
+  function loadCompState() {
+    try {
+      const raw = localStorage.getItem(COMP_STORAGE_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          return {
+            startCapital: Number(p.startCapital) > 0 ? Number(p.startCapital) : DEFAULT_CONFIG.startCapital,
+            targetCapital: Number(p.targetCapital) > 0 ? Number(p.targetCapital) : DEFAULT_CONFIG.targetCapital,
+            totalDays: Number(p.totalDays) >= 1 ? Math.round(Number(p.totalDays)) : DEFAULT_CONFIG.totalDays,
+            startDate: typeof p.startDate === "string" ? p.startDate : "",
+            mode: p.mode === "dynamic" ? "dynamic" : "fixed",
+            sourceNames:
+              Array.isArray(p.sourceNames) && p.sourceNames.length === 5
+                ? p.sourceNames.map((n, i) => (String(n || "").trim() || `Source ${i + 1}`))
+                : [...DEFAULT_CONFIG.sourceNames],
+            days: p.days && typeof p.days === "object" ? p.days : {}
+          };
+        }
+      }
+    } catch {
+      // Fallback
+    }
+    return {
+      ...DEFAULT_CONFIG,
+      sourceNames: [...DEFAULT_CONFIG.sourceNames],
+      days: {}
+    };
+  }
+
+  let comp = loadCompState();
+  let syncDebounceTimer = null;
+
+  function saveCompLocal() {
+    try {
+      localStorage.setItem(COMP_STORAGE_KEY, JSON.stringify(comp));
+    } catch {
+      if (window.TrackApp) window.TrackApp.showToast("Storage full — export CSV backup.");
+    }
+  }
+
+  function fmt(val, showSign = false) {
+    if (window.TrackApp) return window.TrackApp.fmtMoney(val, showSign);
+    const abs = Math.abs(Number(val) || 0).toLocaleString("en-IN", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    });
+    if (showSign) return `${val < 0 ? "-" : "+"}₹${abs}`;
+    return `${val < 0 ? "-" : ""}₹${abs}`;
+  }
+
+  function addDaysISO(startISO, offsetDays) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(startISO || "")) return "";
+    const [y, m, d] = startISO.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + offsetDays));
+    const yy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+    const dd = String(dt.getUTCDate()).padStart(2, "0");
+    return `${yy}-${mm}-${dd}`;
+  }
+
+  // ==========================================================================
+  // COMPOUNDING MATH ENGINE (FIXED + DYNAMIC RECALCULATION)
+  // ==========================================================================
+
+  function computeSchedule() {
+    const startCap = comp.startCapital;
+    const targetCap = comp.targetCapital;
+    const totalDays = comp.totalDays;
+    const fixedRate = Math.pow(targetCap / startCap, 1 / totalDays) - 1;
+
+    // 1. Fixed plan baseline + actual daily aggregation
+    const rows = [];
+    let latestCompletedDay = 0;
+    let runningActualCap = startCap;
+    let daysCompleted = 0;
+
+    for (let d = 1; d <= totalDays; d++) {
+      const fixedPrevCap = startCap * Math.pow(1 + fixedRate, d - 1);
+      const fixedCap = startCap * Math.pow(1 + fixedRate, d);
+      const fixedProfit = fixedCap - fixedPrevCap;
+      const fixedPerSrc = fixedProfit / 5;
+
+      const rawSources = Array.isArray(comp.days[String(d)]) ? comp.days[String(d)] : [null, null, null, null, null];
+      const sources = [0, 1, 2, 3, 4].map((i) => {
+        const v = rawSources[i];
+        return v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v);
+      });
+
+      const hasEntry = sources.some((v) => v !== null);
+      const actualTotal = hasEntry ? sources.reduce((acc, v) => acc + (v !== null ? v : 0), 0) : null;
+
+      if (hasEntry) {
+        daysCompleted += 1;
+        latestCompletedDay = d;
+        runningActualCap += actualTotal;
+      }
+
+      rows.push({
+        day: d,
+        date: addDaysISO(comp.startDate, d - 1),
+        fixedCap,
+        fixedProfit,
+        fixedPerSrc,
+        plannedCap: fixedCap,
+        dailyTarget: fixedProfit,
+        perSourceTarget: fixedPerSrc,
+        sources,
+        hasEntry,
+        actualTotal,
+        cumActualCap: hasEntry ? runningActualCap : null
+      });
+    }
+
+    // 2. Dynamic recalculation ("Catch-Up Mode") for remaining days
+    const remainingDays = Math.max(0, totalDays - latestCompletedDay);
+    let activeRate = fixedRate;
+    let dynamicWarning = false;
+
+    if (comp.mode === "dynamic" && remainingDays > 0) {
+      if (runningActualCap >= targetCap) {
+        activeRate = 0;
+      } else if (runningActualCap > 0) {
+        activeRate = Math.pow(targetCap / runningActualCap, 1 / remainingDays) - 1;
+      } else {
+        dynamicWarning = true;
+      }
+
+      if (!dynamicWarning) {
+        for (let d = latestCompletedDay + 1; d <= totalDays; d++) {
+          const k = d - latestCompletedDay;
+          const prevCap = k === 1 ? runningActualCap : runningActualCap * Math.pow(1 + activeRate, k - 1);
+          const nextCap = runningActualCap * Math.pow(1 + activeRate, k);
+          const profit = nextCap - prevCap;
+          const r = rows[d - 1];
+          r.plannedCap = nextCap;
+          r.dailyTarget = profit;
+          r.perSourceTarget = profit / 5;
+        }
+      }
+    }
+
+    // 3. Variance & Streak & Source Analytics
+    let currentStreak = 0;
+    for (let d = latestCompletedDay; d >= 1; d--) {
+      const r = rows[d - 1];
+      if (!r.hasEntry) break;
+      if (r.actualTotal >= r.fixedProfit - 0.01) currentStreak += 1;
+      else break;
+    }
+
+    const sourceStats = [0, 1, 2, 3, 4].map((idx) => ({
+      name: comp.sourceNames[idx] || `Source ${idx + 1}`,
+      total: 0,
+      wins: 0,
+      loggedDays: 0
+    }));
+
+    rows.forEach((r) => {
+      r.variance = r.hasEntry ? r.actualTotal - r.dailyTarget : null;
+      r.metTarget = r.hasEntry ? r.actualTotal >= r.dailyTarget - 0.01 : null;
+
+      if (r.hasEntry) {
+        r.sources.forEach((val, idx) => {
+          if (val !== null) {
+            sourceStats[idx].total += val;
+            sourceStats[idx].loggedDays += 1;
+            if (val >= r.perSourceTarget - 0.01) {
+              sourceStats[idx].wins += 1;
+            }
+          }
+        });
+      }
+    });
+
+    const activeDay = Math.min(totalDays, latestCompletedDay === totalDays ? totalDays : latestCompletedDay + 1);
+    const compareDay = latestCompletedDay > 0 ? latestCompletedDay : 1;
+    const plannedCompareCap = rows[compareDay - 1] ? rows[compareDay - 1].fixedCap : startCap;
+
+    let status = "On Track";
+    let statusClass = "status-ontrack";
+    if (latestCompletedDay > 0) {
+      if (runningActualCap >= plannedCompareCap * 1.01) {
+        status = "Ahead";
+        statusClass = "status-ahead";
+      } else if (runningActualCap < plannedCompareCap * 0.99) {
+        status = "Behind";
+        statusClass = "status-behind";
+      }
+    }
+
+    return {
+      rows,
+      fixedRate,
+      activeRate,
+      dynamicWarning,
+      latestCompletedDay,
+      activeDay,
+      daysCompleted,
+      daysRemaining: totalDays - daysCompleted,
+      currentActualCap: runningActualCap,
+      plannedCompareCap,
+      compareDay,
+      totalProfit: runningActualCap - startCap,
+      targetProfit: targetCap - startCap,
+      currentStreak,
+      status,
+      statusClass,
+      sourceStats
+    };
+  }
+
+  // ==========================================================================
+  // CSV SERIALIZATION & GITHUB REPO SYNC
+  // ==========================================================================
+
+  function serializeCompCSV(schedule) {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = [
+      "Day",
+      "Date",
+      ...comp.sourceNames,
+      "Planned Capital",
+      "Daily Profit Target",
+      "Per-Source Target",
+      "Actual Daily Total",
+      "Variance",
+      "Cumulative Actual Capital"
+    ]
+      .map(esc)
+      .join(",");
+
+    const lines = schedule.rows.map((r) =>
+      [
+        r.day,
+        r.date || "",
+        ...r.sources.map((v) => (v !== null ? v.toFixed(2) : "")),
+        r.plannedCap.toFixed(2),
+        r.dailyTarget.toFixed(2),
+        r.perSourceTarget.toFixed(2),
+        r.actualTotal !== null ? r.actualTotal.toFixed(2) : "",
+        r.variance !== null ? r.variance.toFixed(2) : "",
+        r.cumActualCap !== null ? r.cumActualCap.toFixed(2) : ""
+      ]
+        .map(esc)
+        .join(",")
+    );
+
+    return "\uFEFF" + [header, ...lines].join("\n") + "\n";
+  }
+
+  function parseCompCSV(csvText) {
+    const clean = String(csvText || "").replace(/^\uFEFF/, "").trim();
+    if (!clean) return {};
+    const lines = clean.split(/\r?\n/);
+    const days = {};
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      if (i === 0 && line.toLowerCase().replace(/"/g, "").startsWith("day,")) continue;
+      const parts = line.split(",").map((s) => s.trim().replace(/^"|"$/g, ""));
+      const dayNum = parseInt(parts[0], 10);
+      if (!(dayNum >= 1)) continue;
+      // Columns 2..6 are the 5 sources
+      const srcVals = [2, 3, 4, 5, 6].map((idx) => {
+        const raw = parts[idx];
+        if (raw === undefined || raw === "") return null;
+        const num = parseFloat(raw);
+        return Number.isNaN(num) ? null : Number(num.toFixed(2));
+      });
+      if (srcVals.some((v) => v !== null)) {
+        days[String(dayNum)] = srcVals;
+      }
+    }
+    return days;
+  }
+
+  async function pushCompToRepo(includeConfig = true) {
+    if (!window.TrackApp || !window.TrackApp.hasSyncToken()) return;
+    try {
+      window.TrackApp.setSyncPill("syncing", "Saving...");
+      const schedule = computeSchedule();
+      await window.TrackApp.putRepoFileText(
+        COMP_CSV_PATH,
+        serializeCompCSV(schedule),
+        `Update 5-source compounding log (${COMP_CSV_PATH})`
+      );
+      if (includeConfig) {
+        const cfg = {
+          startCapital: comp.startCapital,
+          targetCapital: comp.targetCapital,
+          totalDays: comp.totalDays,
+          startDate: comp.startDate,
+          mode: comp.mode,
+          sourceNames: comp.sourceNames
+        };
+        await window.TrackApp.putRepoFileText(
+          COMP_CFG_PATH,
+          JSON.stringify(cfg, null, 2) + "\n",
+          `Update compounding settings (${COMP_CFG_PATH})`
+        );
+      }
+      window.TrackApp.setSyncPill("synced", "Synced ✓");
+    } catch (err) {
+      window.TrackApp.setSyncPill("error", "Sync Error");
+      window.TrackApp.showToast(`Saved locally — GitHub sync failed: ${err.message}`);
+    }
+  }
+
+  async function pullCompFromRepo() {
+    if (!window.TrackApp) return;
+    try {
+      const [cfgFile, csvFile] = await Promise.all([
+        window.TrackApp.fetchRepoFileText(COMP_CFG_PATH).catch(() => null),
+        window.TrackApp.fetchRepoFileText(COMP_CSV_PATH).catch(() => null)
+      ]);
+
+      let changed = false;
+      if (cfgFile && cfgFile.text) {
+        try {
+          const cfg = JSON.parse(cfgFile.text);
+          if (Number(cfg.startCapital) > 0) comp.startCapital = Number(cfg.startCapital);
+          if (Number(cfg.targetCapital) > 0) comp.targetCapital = Number(cfg.targetCapital);
+          if (Number(cfg.totalDays) >= 1) comp.totalDays = Math.round(Number(cfg.totalDays));
+          if (typeof cfg.startDate === "string") comp.startDate = cfg.startDate;
+          if (cfg.mode === "dynamic" || cfg.mode === "fixed") comp.mode = cfg.mode;
+          if (Array.isArray(cfg.sourceNames) && cfg.sourceNames.length === 5) {
+            comp.sourceNames = cfg.sourceNames.map((n, i) => String(n || "").trim() || `Source ${i + 1}`);
+          }
+          changed = true;
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+
+      if (csvFile && typeof csvFile.text === "string") {
+        const repoDays = parseCompCSV(csvFile.text);
+        if (Object.keys(repoDays).length > 0 || window.TrackApp.hasSyncToken()) {
+          comp.days = repoDays;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        saveCompLocal();
+        syncSettingsInputsUI();
+        renderAllComp();
+      }
+    } catch {
+      // Handled by main sync
+    }
+  }
+
+  function scheduleRepoPush(includeConfig = false) {
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = setTimeout(() => {
+      pushCompToRepo(includeConfig);
+    }, 1100);
+  }
+
+  // ==========================================================================
+  // RENDERING: KPIs, GROWTH SVG CHART, 5-SOURCE BREAKDOWN & SCHEDULE TABLE
+  // ==========================================================================
+
+  function renderKPIs(s) {
+    $("comp-actual-cap").textContent = fmt(s.currentActualCap);
+    const capDiff = s.currentActualCap - s.plannedCompareCap;
+    $("comp-planned-meta").textContent =
+      `Day ${s.compareDay} Plan: ${fmt(s.plannedCompareCap)} (${fmt(capDiff, true)})`;
+
+    $("comp-total-profit").textContent = fmt(s.totalProfit, s.totalProfit !== 0);
+    const pct = s.targetProfit > 0 ? (s.totalProfit / s.targetProfit) * 100 : 0;
+    const clamped = Math.max(0, Math.min(100, pct));
+    $("comp-profit-meta").textContent = `Target Profit: ${fmt(s.targetProfit)}`;
+    $("comp-progress-pct").textContent = `${pct.toFixed(1)}%`;
+    $("comp-progress-fill").style.width = `${clamped.toFixed(1)}%`;
+
+    $("comp-days-ratio").textContent = `${s.daysCompleted} / ${comp.totalDays}`;
+    const rateLabel =
+      comp.mode === "dynamic"
+        ? `Dynamic: ${(s.activeRate * 100).toFixed(2)}%/day`
+        : `Fixed: ${(s.fixedRate * 100).toFixed(2)}%/day`;
+    $("comp-days-meta").textContent = `${s.daysRemaining} remaining · ${rateLabel}`;
+
+    $("comp-streak").textContent = `${s.currentStreak} ${s.currentStreak === 1 ? "day" : "days"}`;
+    const badge = $("comp-status-badge");
+    badge.textContent = s.status;
+    badge.className = `status-badge ${s.statusClass}`;
+
+    const modeNote = $("comp-mode-note");
+    if (comp.mode === "dynamic") {
+      if (s.dynamicWarning) {
+        modeNote.textContent = "Capital ≤ 0: showing fixed plan rates until capital is positive.";
+      } else {
+        modeNote.textContent =
+          `Catch-Up Mode active: remaining ${s.daysRemaining} ${s.daysRemaining === 1 ? "day" : "days"} require ${(s.activeRate * 100).toFixed(2)}%/day from ${fmt(s.currentActualCap)}.`;
+      }
+    } else {
+      modeNote.textContent =
+        `Fixed compounding rate: ${(s.fixedRate * 100).toFixed(4)}% per day (${fmt(comp.startCapital)} → ${fmt(comp.targetCapital)}).`;
+    }
+  }
+
+  function renderGrowthChart(s) {
+    const host = $("comp-growth-chart");
+    host.innerHTML = "";
+
+    const W = 680;
+    const H = 220;
+    const padL = 56;
+    const padR = 16;
+    const padT = 18;
+    const padB = 28;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const maxY = Math.max(
+      comp.targetCapital,
+      ...s.rows.map((r) => Math.max(r.plannedCap, r.cumActualCap || 0))
+    );
+    const minY = Math.min(
+      comp.startCapital,
+      ...s.rows.filter((r) => r.cumActualCap !== null).map((r) => r.cumActualCap)
+    );
+    const spanY = Math.max(1, maxY - minY);
+
+    const xOf = (day) => padL + (day / Math.max(1, comp.totalDays)) * plotW;
+    const yOf = (val) => padT + plotH - ((val - minY) / spanY) * plotH;
+
+    const plannedPts = [`0,${comp.startCapital}`];
+    const actualPts = [`0,${comp.startCapital}`];
+    const plannedCoords = [[xOf(0), yOf(comp.startCapital)]];
+    const actualCoords = [[xOf(0), yOf(comp.startCapital)]];
+
+    s.rows.forEach((r) => {
+      plannedCoords.push([xOf(r.day), yOf(r.plannedCap)]);
+      if (r.cumActualCap !== null) {
+        actualCoords.push([xOf(r.day), yOf(r.cumActualCap)]);
+      }
+    });
+
+    const toPolyline = (coords) => coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.setAttribute("class", "growth-svg");
+
+    // Horizontal grid lines (4 ticks)
+    for (let i = 0; i <= 3; i++) {
+      const val = minY + (spanY * i) / 3;
+      const y = yOf(val);
+      const line = document.createElementNS(svgNS, "line");
+      line.setAttribute("x1", padL);
+      line.setAttribute("x2", W - padR);
+      line.setAttribute("y1", y.toFixed(1));
+      line.setAttribute("y2", y.toFixed(1));
+      line.setAttribute("class", "chart-grid-line");
+      svg.appendChild(line);
+
+      const lbl = document.createElementNS(svgNS, "text");
+      lbl.setAttribute("x", padL - 6);
+      lbl.setAttribute("y", (y + 3).toFixed(1));
+      lbl.setAttribute("text-anchor", "end");
+      lbl.setAttribute("class", "chart-axis-lbl");
+      lbl.textContent = val >= 1000 ? `${(val / 1000).toFixed(val >= 10000 ? 0 : 1)}k` : Math.round(val);
+      svg.appendChild(lbl);
+    }
+
+    // X axis labels (Day 1, mid, end)
+    const tickDays = [0, Math.round(comp.totalDays / 3), Math.round((comp.totalDays * 2) / 3), comp.totalDays];
+    [...new Set(tickDays)].forEach((d) => {
+      const txt = document.createElementNS(svgNS, "text");
+      txt.setAttribute("x", xOf(d).toFixed(1));
+      txt.setAttribute("y", H - 6);
+      txt.setAttribute("text-anchor", "middle");
+      txt.setAttribute("class", "chart-axis-lbl");
+      txt.textContent = d === 0 ? "Start" : `D${d}`;
+      svg.appendChild(txt);
+    });
+
+    // Planned line (dashed indigo)
+    const plannedLine = document.createElementNS(svgNS, "polyline");
+    plannedLine.setAttribute("fill", "none");
+    plannedLine.setAttribute("points", toPolyline(plannedCoords));
+    plannedLine.setAttribute("class", "curve-planned");
+    svg.appendChild(plannedLine);
+
+    // Actual line (solid emerald)
+    if (actualCoords.length > 1) {
+      const actualLine = document.createElementNS(svgNS, "polyline");
+      actualLine.setAttribute("fill", "none");
+      actualLine.setAttribute("points", toPolyline(actualCoords));
+      actualLine.setAttribute("class", "curve-actual");
+      svg.appendChild(actualLine);
+
+      actualCoords.slice(1).forEach(([cx, cy], idx) => {
+        const loggedRows = s.rows.filter((r) => r.cumActualCap !== null);
+        const r = loggedRows[idx];
+        const dot = document.createElementNS(svgNS, "circle");
+        dot.setAttribute("cx", cx.toFixed(1));
+        dot.setAttribute("cy", cy.toFixed(1));
+        dot.setAttribute("r", "3.6");
+        dot.setAttribute("class", "curve-actual-dot");
+        const title = document.createElementNS(svgNS, "title");
+        title.textContent = `Day ${r.day}: Actual ${fmt(r.cumActualCap)} | Plan ${fmt(r.plannedCap)}`;
+        dot.appendChild(title);
+        svg.appendChild(dot);
+      });
+    }
+
+    host.appendChild(svg);
+  }
+
+  function renderSourceBreakdown(s) {
+    const host = $("comp-source-breakdown");
+    host.innerHTML = "";
+
+    const maxAbs = Math.max(1, ...s.sourceStats.map((st) => Math.abs(st.total)));
+
+    s.sourceStats.forEach((st) => {
+      const winRate = st.loggedDays > 0 ? Math.round((st.wins / st.loggedDays) * 100) : 0;
+      const pctW = Math.max(2, Math.round((Math.abs(st.total) / maxAbs) * 100));
+      const isNeg = st.total < 0;
+
+      const row = document.createElement("div");
+      row.className = "source-stat-row";
+
+      row.innerHTML = `
+        <div class="source-stat-head">
+          <span class="source-stat-name"></span>
+          <span class="source-stat-vals">
+            <strong class="${isNeg ? "amt-withdrawal" : "amt-earning"}"></strong>
+            <span class="source-win-pill"></span>
+          </span>
+        </div>
+        <div class="source-bar-track">
+          <div class="source-bar-fill ${isNeg ? "is-neg" : ""}" style="width: ${st.total === 0 ? 0 : pctW}%"></div>
+        </div>
+      `;
+
+      row.querySelector(".source-stat-name").textContent = st.name;
+      row.querySelector("strong").textContent = fmt(st.total, st.total !== 0);
+      row.querySelector(".source-win-pill").textContent =
+        st.loggedDays > 0 ? `${winRate}% win (${st.wins}/${st.loggedDays})` : "0% win";
+
+      host.appendChild(row);
+    });
+  }
+
+  function renderScheduleTable(s) {
+    const thead = $("comp-table-head");
+    const tbody = $("comp-table-body");
+
+    thead.innerHTML = `
+      <tr>
+        <th class="sticky-col">Day</th>
+        <th>Date</th>
+        <th>Planned Cap</th>
+        <th>Daily Target</th>
+        <th>÷5 Target</th>
+        ${comp.sourceNames.map((n) => `<th class="src-col">${escapeHTML(n)}</th>`).join("")}
+        <th>Actual Total</th>
+        <th>Variance</th>
+        <th>Actual Cap</th>
+      </tr>
+    `;
+
+    tbody.innerHTML = "";
+    s.rows.forEach((r) => {
+      const tr = document.createElement("tr");
+      if (r.day === s.activeDay) tr.classList.add("is-active-day");
+      if (r.hasEntry) {
+        tr.classList.add(r.metTarget ? "is-day-met" : "is-day-missed");
+      }
+
+      const dayTd = document.createElement("td");
+      dayTd.className = "sticky-col day-cell";
+      dayTd.textContent = `D${r.day}`;
+
+      const dateTd = document.createElement("td");
+      dateTd.className = "muted-cell";
+      dateTd.textContent = r.date || "—";
+
+      const planCapTd = document.createElement("td");
+      planCapTd.textContent = fmt(r.plannedCap);
+
+      const dailyTargetTd = document.createElement("td");
+      dailyTargetTd.textContent = fmt(r.dailyTarget);
+
+      const perSrcTd = document.createElement("td");
+      perSrcTd.className = "muted-cell";
+      perSrcTd.textContent = fmt(r.perSourceTarget);
+
+      tr.append(dayTd, dateTd, planCapTd, dailyTargetTd, perSrcTd);
+
+      // 5 editable source inputs
+      for (let idx = 0; idx < 5; idx++) {
+        const td = document.createElement("td");
+        td.className = "src-input-cell";
+        const inp = document.createElement("input");
+        inp.type = "number";
+        inp.step = "0.01";
+        inp.className = "cell-input";
+        inp.placeholder = Math.round(r.perSourceTarget).toString();
+        inp.value = r.sources[idx] !== null ? String(r.sources[idx]) : "";
+        inp.setAttribute("aria-label", `Day ${r.day} ${comp.sourceNames[idx]}`);
+
+        if (r.sources[idx] !== null) {
+          inp.classList.add(r.sources[idx] >= r.perSourceTarget - 0.01 ? "cell-met" : "cell-miss");
+        }
+
+        inp.addEventListener("change", () => {
+          const valStr = inp.value.trim();
+          const dayKey = String(r.day);
+          const curArr = Array.isArray(comp.days[dayKey])
+            ? [...comp.days[dayKey]]
+            : [null, null, null, null, null];
+
+          if (valStr === "") {
+            curArr[idx] = null;
+          } else {
+            const parsed = parseFloat(valStr);
+            curArr[idx] = Number.isNaN(parsed) ? null : Number(parsed.toFixed(2));
+          }
+
+          if (curArr.every((v) => v === null)) {
+            delete comp.days[dayKey];
+          } else {
+            comp.days[dayKey] = curArr;
+          }
+
+          saveCompLocal();
+          renderAllComp();
+          scheduleRepoPush(false);
+        });
+
+        td.appendChild(inp);
+        tr.appendChild(td);
+      }
+
+      const actTotalTd = document.createElement("td");
+      actTotalTd.className = "bold-cell";
+      if (r.hasEntry) {
+        actTotalTd.textContent = fmt(r.actualTotal, r.actualTotal !== 0);
+        actTotalTd.classList.add(r.actualTotal >= 0 ? "amt-earning" : "amt-withdrawal");
+      } else {
+        actTotalTd.textContent = "—";
+      }
+
+      const varTd = document.createElement("td");
+      if (r.hasEntry) {
+        varTd.textContent = fmt(r.variance, r.variance !== 0);
+        varTd.className = r.variance >= -0.01 ? "amt-earning" : "amt-withdrawal";
+      } else {
+        varTd.textContent = "—";
+      }
+
+      const actCapTd = document.createElement("td");
+      actCapTd.className = "bold-cell";
+      actCapTd.textContent = r.cumActualCap !== null ? fmt(r.cumActualCap) : "—";
+
+      tr.append(actTotalTd, varTd, actCapTd);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function escapeHTML(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderAllComp() {
+    const schedule = computeSchedule();
+    renderKPIs(schedule);
+    renderGrowthChart(schedule);
+    renderSourceBreakdown(schedule);
+    renderScheduleTable(schedule);
+  }
+
+  // ==========================================================================
+  // SETTINGS, MODE TOGGLE, EXPORT & RESET
+  // ==========================================================================
+
+  function syncSettingsInputsUI() {
+    $("comp-start-cap").value = comp.startCapital;
+    $("comp-target-cap").value = comp.targetCapital;
+    $("comp-days").value = comp.totalDays;
+    $("comp-start-date").value = comp.startDate || "";
+    [0, 1, 2, 3, 4].forEach((i) => {
+      $(`comp-src-${i + 1}`).value = comp.sourceNames[i] || `Source ${i + 1}`;
+    });
+    document.querySelectorAll(".mode-pill").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.mode === comp.mode);
+    });
+  }
+
+  function setupCompControls() {
+    syncSettingsInputsUI();
+
+    // Toggle Settings panel
+    $("comp-settings-toggle").addEventListener("click", () => {
+      const body = $("comp-settings-body");
+      body.hidden = !body.hidden;
+      $("comp-settings-toggle").textContent = body.hidden ? "Plan Settings ▾" : "Hide Settings ▴";
+    });
+
+    // Mode toggle (Fixed vs Dynamic Catch-Up)
+    document.querySelectorAll(".mode-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextMode = btn.dataset.mode;
+        if (!nextMode || nextMode === comp.mode) return;
+        comp.mode = nextMode;
+        saveCompLocal();
+        syncSettingsInputsUI();
+        renderAllComp();
+        scheduleRepoPush(true);
+      });
+    });
+
+    // Save Plan Settings with Confirmation
+    $("comp-settings-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const sCap = parseFloat($("comp-start-cap").value);
+      const tCap = parseFloat($("comp-target-cap").value);
+      const days = parseInt($("comp-days").value, 10);
+      const startDate = $("comp-start-date").value;
+      const srcNames = [1, 2, 3, 4, 5].map(
+        (n) => $(`comp-src-${n}`).value.trim() || `Source ${n}`
+      );
+
+      if (!(sCap > 0) || !(tCap > sCap) || !(days >= 1 && days <= 3650)) {
+        window.TrackApp.showToast("Target Capital must exceed Starting Capital and Days >= 1.");
+        return;
+      }
+
+      window.TrackApp.openConfirm({
+        title: "Save Compounding Plan?",
+        text: `Update plan to ${fmt(sCap)} → ${fmt(tCap)} over ${days} days across 5 sources?`,
+        confirmLabel: "Confirm Save",
+        onConfirm: async () => {
+          comp.startCapital = Number(sCap.toFixed(2));
+          comp.targetCapital = Number(tCap.toFixed(2));
+          comp.totalDays = days;
+          comp.startDate = startDate;
+          comp.sourceNames = srcNames;
+          saveCompLocal();
+          renderAllComp();
+          window.TrackApp.showToast("Compounding plan saved");
+          await pushCompToRepo(true);
+        }
+      });
+    });
+
+    // Export CSV
+    $("comp-export-csv-btn").addEventListener("click", () => {
+      const schedule = computeSchedule();
+      const csv = serializeCompCSV(schedule);
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `track-compounding-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      window.TrackApp.showToast("Exported 30-day compounding CSV");
+    });
+
+    // Reset / New Cycle
+    $("comp-reset-btn").addEventListener("click", () => {
+      window.TrackApp.openConfirm({
+        title: "Start New Compounding Cycle?",
+        text: "This clears all logged daily 5-source entries for the current cycle while keeping your plan settings.",
+        confirmLabel: "Reset Cycle",
+        onConfirm: async () => {
+          comp.days = {};
+          saveCompLocal();
+          renderAllComp();
+          window.TrackApp.showToast("Compounding cycle reset");
+          await pushCompToRepo(false);
+        }
+      });
+    });
+  }
+
+  function setupViewTabs() {
+    const btns = document.querySelectorAll(".view-tab");
+    const compView = $("view-compounding");
+    const ledgerView = $("view-ledger");
+
+    btns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.view;
+        btns.forEach((b) => b.classList.toggle("is-active", b.dataset.view === target));
+        compView.hidden = target !== "compounding";
+        ledgerView.hidden = target !== "ledger";
+      });
+    });
+  }
+
+  setupViewTabs();
+  setupCompControls();
+  renderAllComp();
+
+  if (window.TrackApp) {
+    window.TrackApp.onCurrencyChange(() => renderAllComp());
+    window.TrackApp.onSyncPull(pullCompFromRepo);
+    window.TrackApp.onSyncPush(() => pushCompToRepo(true));
+    pullCompFromRepo();
+  }
+})();

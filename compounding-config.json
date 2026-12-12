@@ -1,0 +1,14 @@
+{
+  "startCapital": 5000,
+  "targetCapital": 55000,
+  "totalDays": 30,
+  "startDate": "",
+  "mode": "fixed",
+  "sourceNames": [
+    "Source 1",
+    "Source 2",
+    "Source 3",
+    "Source 4",
+    "Source 5"
+  ]
+}

@@ -77,12 +77,53 @@ body {
 }
 
 .app-shell {
-  max-width: 1080px;
+  max-width: 1220px;
   margin: 0 auto;
-  padding: 22px 16px 52px;
+  padding: 20px 16px 52px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
+}
+
+.view-section[hidden] {
+  display: none;
+}
+
+.view-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* Primary View Tabs */
+.view-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 5px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+.view-tab {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.view-tab.is-active {
+  background: var(--accent-grad);
+  color: #ffffff;
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.24);
 }
 
 /* Header */
@@ -988,4 +1029,417 @@ select:focus {
   font-weight: 600;
   box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
   z-index: 50;
+}
+
+
+/* ============================================================================
+   30-DAY 5-SOURCE COMPOUNDING TRACKER
+   ============================================================================ */
+
+.comp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .comp-kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .comp-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mini-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.mini-progress-row .progress-track {
+  height: 8px;
+}
+
+.mini-pct {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--earn);
+  min-width: 40px;
+  text-align: right;
+}
+
+.kpi-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.status-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.status-ahead {
+  background: var(--earn-bg);
+  color: var(--earn);
+}
+
+.status-ontrack {
+  background: var(--deposit-bg);
+  color: var(--deposit);
+}
+
+.status-behind {
+  background: var(--withdraw-bg);
+  color: var(--withdraw);
+}
+
+/* Mode Toggle & Settings Panel */
+.comp-toolbar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.mode-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mode-switch {
+  display: inline-flex;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 4px;
+  gap: 4px;
+  align-self: flex-start;
+}
+
+.mode-pill {
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 7px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.mode-pill.is-active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.mode-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.comp-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.comp-settings-body {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.comp-settings-body[hidden] {
+  display: none;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.sources-name-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 820px) {
+  .settings-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .sources-name-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.comp-settings-form input[type="text"] {
+  width: 100%;
+  height: 39px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 0.88rem;
+}
+
+.settings-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.save-plan-btn {
+  width: auto;
+  padding: 0 20px;
+}
+
+/* Analytics Charts */
+.analytics-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .analytics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dot-plan {
+  background: var(--deposit);
+}
+
+.growth-chart-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.growth-svg {
+  width: 100%;
+  min-width: 460px;
+  height: auto;
+  display: block;
+}
+
+.chart-grid-line {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-axis-lbl {
+  fill: var(--text-muted);
+  font-size: 10px;
+  font-family: inherit;
+}
+
+.curve-planned {
+  stroke: var(--deposit);
+  stroke-width: 2;
+  stroke-dasharray: 5 4;
+}
+
+.curve-actual {
+  stroke: var(--earn);
+  stroke-width: 2.6;
+}
+
+.curve-actual-dot {
+  fill: var(--earn);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+  cursor: pointer;
+}
+
+.source-breakdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.source-stat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.source-stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.source-stat-name {
+  font-weight: 600;
+}
+
+.source-stat-vals {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.source-win-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.source-bar-track {
+  height: 9px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.source-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--deposit), var(--earn));
+  transition: width 0.3s ease;
+}
+
+.source-bar-fill.is-neg {
+  background: var(--withdraw);
+}
+
+/* 30-Day 5-Source Table */
+.table-sub {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.comp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  min-width: 1060px;
+}
+
+.comp-table th,
+.comp-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.comp-table th {
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.comp-table th.sticky-col,
+.comp-table td.sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  text-align: left;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.comp-table th.sticky-col {
+  z-index: 3;
+  background: var(--surface-soft);
+}
+
+.comp-table tr.is-active-day td {
+  background: rgba(79, 70, 229, 0.07);
+}
+
+.comp-table tr.is-active-day td.sticky-col {
+  background: var(--surface-soft);
+  color: var(--deposit);
+  font-weight: 700;
+}
+
+.comp-table tr.is-day-met td.day-cell {
+  border-left: 3px solid var(--earn);
+}
+
+.comp-table tr.is-day-missed td.day-cell {
+  border-left: 3px solid var(--withdraw);
+}
+
+.comp-table tr.is-day-met {
+  background: rgba(5, 150, 105, 0.045);
+}
+
+.comp-table tr.is-day-missed {
+  background: rgba(217, 119, 6, 0.055);
+}
+
+.day-cell {
+  font-weight: 700;
+}
+
+.muted-cell {
+  color: var(--text-muted);
+}
+
+.bold-cell {
+  font-weight: 700;
+}
+
+.src-input-cell {
+  padding: 4px 5px !important;
+}
+
+.cell-input {
+  width: 78px !important;
+  height: 30px !important;
+  padding: 0 6px !important;
+  font-size: 0.8rem !important;
+  text-align: right;
+  border-radius: 7px !important;
+}
+
+.cell-input.cell-met {
+  border-color: rgba(5, 150, 105, 0.45);
+  background: var(--earn-bg);
+}
+
+.cell-input.cell-miss {
+  border-color: rgba(217, 119, 6, 0.45);
+  background: var(--withdraw-bg);
 }
