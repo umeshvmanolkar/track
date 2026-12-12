@@ -1,4 +1,4 @@
-﻿"Day","Date","Source 1","Source 2","Source 3","Source 4","Source 5","Planned Capital","Daily Profit Target","Per-Source Target","Actual Daily Total","Target % Achieved","Variance","Cumulative Actual Capital"
+﻿"Day","Date","H b1","H b2","H c","S u","S v","Planned Capital","Daily Profit Target","Per-Source Target","Actual Daily Total","Target % Achieved","Variance","Cumulative Actual Capital"
 "1","2026-12-12","","","","","","1080.84","79.84","15.97","","","",""
 "2","2026-12-13","","","","","","1167.04","86.20","17.24","","","",""
 "3","2026-12-14","","","","","","1260.12","93.08","18.62","","","",""
