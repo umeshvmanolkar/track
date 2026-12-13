@@ -2,7 +2,7 @@
   "startCapital": 1001,
   "targetCapital": 100002,
   "totalDays": 60,
-  "startDate": "2026-12-12",
+  "startDate": "2026-12-13",
   "mode": "dynamic",
   "sourceNames": [
     "H b1",
