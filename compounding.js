@@ -7,54 +7,91 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const DEFAULT_CONFIG = {
-    startCapital: 5000,
-    targetCapital: 55000,
-    totalDays: 30,
-    startDate: "",
-    mode: "fixed",
-    sourceNames: ["Source 1", "Source 2", "Source 3", "Source 4", "Source 5"]
-  };
+  const DEFAULT_SOURCES = ["Source 1", "Source 2", "Source 3", "Source 4", "Source 5"];
 
-  function loadCompState() {
+  function normalizeRuleVal(raw) {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "green" || s === "followed" || s === "yes") return "green";
+    if (s === "orange" || s === "broken" || s === "missed" || s === "no") return "orange";
+    return "";
+  }
+
+  function normalizeGoal(raw, idx = 0) {
+    const g = raw && typeof raw === "object" ? raw : {};
+    const startCapital = Number(g.startCapital) > 0 ? Number(g.startCapital) : 5000;
+    const targetCapital =
+      Number(g.targetCapital) > startCapital ? Number(g.targetCapital) : startCapital + 50000;
+    const totalDays =
+      Number(g.totalDays) >= 1 && Number(g.totalDays) <= 3650 ? Math.round(Number(g.totalDays)) : 30;
+    const id =
+      typeof g.id === "string" && g.id.trim() ? g.id.trim() : `goal-${idx + 1}`;
+    const name =
+      typeof g.name === "string" && g.name.trim() ? g.name.trim().slice(0, 36) : `Goal ${idx + 1}`;
+
+    const cleanRules = {};
+    if (g.rules && typeof g.rules === "object") {
+      Object.entries(g.rules).forEach(([k, v]) => {
+        const norm = normalizeRuleVal(v);
+        if (norm) cleanRules[k] = norm;
+      });
+    }
+
+    return {
+      id,
+      name,
+      startCapital,
+      targetCapital,
+      totalDays,
+      startDate: typeof g.startDate === "string" ? g.startDate : "",
+      mode: g.mode === "dynamic" ? "dynamic" : "fixed",
+      sourceNames:
+        Array.isArray(g.sourceNames) && g.sourceNames.length === 5
+          ? g.sourceNames.map((n, i) => String(n || "").trim() || `Source ${i + 1}`)
+          : [...DEFAULT_SOURCES],
+      days: g.days && typeof g.days === "object" ? g.days : {},
+      rules: cleanRules
+    };
+  }
+
+  function loadCompStore() {
     try {
       const raw = localStorage.getItem(COMP_STORAGE_KEY);
       if (raw) {
         const p = JSON.parse(raw);
         if (p && typeof p === "object") {
-          return {
-            startCapital: Number(p.startCapital) > 0 ? Number(p.startCapital) : DEFAULT_CONFIG.startCapital,
-            targetCapital: Number(p.targetCapital) > 0 ? Number(p.targetCapital) : DEFAULT_CONFIG.targetCapital,
-            totalDays: Number(p.totalDays) >= 1 ? Math.round(Number(p.totalDays)) : DEFAULT_CONFIG.totalDays,
-            startDate: typeof p.startDate === "string" ? p.startDate : "",
-            mode: p.mode === "dynamic" ? "dynamic" : "fixed",
-            sourceNames:
-              Array.isArray(p.sourceNames) && p.sourceNames.length === 5
-                ? p.sourceNames.map((n, i) => (String(n || "").trim() || `Source ${i + 1}`))
-                : [...DEFAULT_CONFIG.sourceNames],
-            days: p.days && typeof p.days === "object" ? p.days : {},
-            rules: p.rules && typeof p.rules === "object" ? p.rules : {}
-          };
+          if (Array.isArray(p.goals) && p.goals.length > 0) {
+            const goals = p.goals.map((g, idx) => normalizeGoal(g, idx));
+            const activeGoalId = goals.some((g) => g.id === p.activeGoalId)
+              ? p.activeGoalId
+              : goals[0].id;
+            return { activeGoalId, goals };
+          }
+          // Legacy single-goal localStorage shape migration
+          const migrated = normalizeGoal({ ...p, id: "goal-1", name: p.name || "Goal 1" }, 0);
+          return { activeGoalId: migrated.id, goals: [migrated] };
         }
       }
     } catch {
       // Fallback
     }
-    return {
-      ...DEFAULT_CONFIG,
-      sourceNames: [...DEFAULT_CONFIG.sourceNames],
-      days: {},
-      rules: {}
-    };
+    const initial = normalizeGoal({ id: "goal-1", name: "Goal 1" }, 0);
+    return { activeGoalId: initial.id, goals: [initial] };
   }
 
-  let comp = loadCompState();
+  let store = loadCompStore();
   let syncDebounceTimer = null;
   let pendingRuleDay = null;
 
+  function getActiveGoal() {
+    const found = store.goals.find((g) => g.id === store.activeGoalId);
+    if (found) return found;
+    store.activeGoalId = store.goals[0].id;
+    return store.goals[0];
+  }
+
   function saveCompLocal() {
     try {
-      localStorage.setItem(COMP_STORAGE_KEY, JSON.stringify(comp));
+      localStorage.setItem(COMP_STORAGE_KEY, JSON.stringify(store));
     } catch {
       if (window.TrackApp) window.TrackApp.showToast("Storage full — export CSV backup.");
     }
@@ -80,11 +117,20 @@
     return `${yy}-${mm}-${dd}`;
   }
 
+  function todayLocalISO() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, "0");
+    const d = String(now.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+
   // ==========================================================================
-  // COMPOUNDING MATH ENGINE (FIXED + DYNAMIC RECALCULATION)
+  // COMPOUNDING MATH ENGINE (FIXED + DYNAMIC RECALCULATION + 24H PAUSE RULE)
   // ==========================================================================
 
-  function computeSchedule() {
+  function computeSchedule(goal = getActiveGoal()) {
+    const comp = goal;
     const startCap = comp.startCapital;
     const targetCap = comp.targetCapital;
     const totalDays = comp.totalDays;
@@ -358,15 +404,43 @@
   }
 
   // ==========================================================================
-  // CSV SERIALIZATION & GITHUB REPO SYNC
+  // CSV SERIALIZATION & GITHUB REPO SYNC (MULTI-GOAL SAFE)
   // ==========================================================================
 
-  function serializeCompCSV(schedule) {
+  function parseCSVRow(line) {
+    const out = [];
+    let cur = "";
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (inQuotes) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i += 1;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ",") {
+        out.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  }
+
+  function serializeGoalCSV(goal, schedule) {
     const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const header = [
       "Day",
       "Date",
-      ...comp.sourceNames,
+      ...goal.sourceNames,
       "Planned Capital",
       "Daily Profit Target",
       "Per-Source Target",
@@ -391,7 +465,7 @@
         r.targetPctAchieved !== null ? `${r.targetPctAchieved.toFixed(2)}%` : "",
         r.variance !== null ? r.variance.toFixed(2) : "",
         r.cumActualCap !== null ? r.cumActualCap.toFixed(2) : "",
-        r.isPauseDay ? "24h PAUSE" : (comp.rules[String(r.day)] || "")
+        r.isPauseDay ? "24h PAUSE" : goal.rules[String(r.day)] || ""
       ]
         .map(esc)
         .join(",")
@@ -400,27 +474,100 @@
     return "\uFEFF" + [header, ...lines].join("\n") + "\n";
   }
 
-  function normalizeRuleVal(raw) {
-    const s = String(raw || "").trim().toLowerCase();
-    if (s === "green" || s === "followed" || s === "yes") return "green";
-    if (s === "orange" || s === "broken" || s === "missed" || s === "no") return "orange";
-    return "";
+  function serializeAllGoalsCSV() {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const srcCols = store.goals.length === 1 ? store.goals[0].sourceNames : DEFAULT_SOURCES;
+    const header = [
+      "Goal ID",
+      "Goal Name",
+      "Day",
+      "Date",
+      ...srcCols,
+      "Planned Capital",
+      "Daily Profit Target",
+      "Per-Source Target",
+      "Actual Daily Total",
+      "Target % Achieved",
+      "Variance",
+      "Cumulative Actual Capital",
+      "Rules Followed"
+    ]
+      .map(esc)
+      .join(",");
+
+    const lines = [];
+    store.goals.forEach((goal) => {
+      const s = computeSchedule(goal);
+      s.rows.forEach((r) => {
+        lines.push(
+          [
+            goal.id,
+            goal.name,
+            r.day,
+            r.date || "",
+            ...r.sources.map((v) => (!r.isPauseDay && v !== null ? v.toFixed(2) : "")),
+            r.plannedCap.toFixed(2),
+            r.dailyTarget.toFixed(2),
+            r.perSourceTarget.toFixed(2),
+            r.actualTotal !== null ? r.actualTotal.toFixed(2) : "",
+            r.targetPctAchieved !== null ? `${r.targetPctAchieved.toFixed(2)}%` : "",
+            r.variance !== null ? r.variance.toFixed(2) : "",
+            r.cumActualCap !== null ? r.cumActualCap.toFixed(2) : "",
+            r.isPauseDay ? "24h PAUSE" : goal.rules[String(r.day)] || ""
+          ]
+            .map(esc)
+            .join(",")
+        );
+      });
+    });
+
+    return "\uFEFF" + [header, ...lines].join("\n") + "\n";
   }
 
   function parseCompCSV(csvText) {
     const clean = String(csvText || "").replace(/^\uFEFF/, "").trim();
-    if (!clean) return { days: {}, rules: {} };
-    const lines = clean.split(/\r?\n/);
+    if (!clean) return { mode: "legacy", days: {}, rules: {} };
+    const lines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    if (lines.length === 0) return { mode: "legacy", days: {}, rules: {} };
+
+    const firstRow = parseCSVRow(lines[0]);
+    const firstColLower = String(firstRow[0] || "").toLowerCase();
+    const isMulti = firstColLower === "goal id";
+    const startIdx = firstColLower === "goal id" || firstColLower === "day" ? 1 : 0;
+
+    if (isMulti) {
+      const byGoal = {};
+      for (let i = startIdx; i < lines.length; i++) {
+        const parts = parseCSVRow(lines[i]);
+        const goalId = String(parts[0] || "").trim();
+        const dayNum = parseInt(parts[2], 10);
+        if (!goalId || !(dayNum >= 1)) continue;
+        if (!byGoal[goalId]) byGoal[goalId] = { days: {}, rules: {} };
+
+        const srcVals = [4, 5, 6, 7, 8].map((idx) => {
+          const raw = parts[idx];
+          if (raw === undefined || raw === "") return null;
+          const num = parseFloat(raw);
+          return Number.isNaN(num) ? null : Number(num.toFixed(2));
+        });
+        if (srcVals.some((v) => v !== null)) {
+          byGoal[goalId].days[String(dayNum)] = srcVals;
+        }
+        const ruleVal = normalizeRuleVal(parts[16]);
+        if (ruleVal) {
+          byGoal[goalId].rules[String(dayNum)] = ruleVal;
+        }
+      }
+      return { mode: "multi", byGoal };
+    }
+
+    // Legacy single-goal CSV
     const days = {};
     const rules = {};
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-      if (i === 0 && line.toLowerCase().replace(/"/g, "").startsWith("day,")) continue;
-      const parts = line.split(",").map((s) => s.trim().replace(/^"|"$/g, ""));
+    for (let i = startIdx; i < lines.length; i++) {
+      const parts = parseCSVRow(lines[i]);
       const dayNum = parseInt(parts[0], 10);
       if (!(dayNum >= 1)) continue;
-      // Columns 2..6 are the 5 sources
       const srcVals = [2, 3, 4, 5, 6].map((idx) => {
         const raw = parts[idx];
         if (raw === undefined || raw === "") return null;
@@ -435,27 +582,31 @@
         rules[String(dayNum)] = ruleVal;
       }
     }
-    return { days, rules };
+    return { mode: "legacy", days, rules };
   }
 
   async function pushCompToRepo(includeConfig = true) {
     if (!window.TrackApp || !window.TrackApp.hasSyncToken()) return;
     try {
       window.TrackApp.setSyncPill("syncing", "Saving...");
-      const schedule = computeSchedule();
       await window.TrackApp.putRepoFileText(
         COMP_CSV_PATH,
-        serializeCompCSV(schedule),
+        serializeAllGoalsCSV(),
         `Update 5-source compounding log (${COMP_CSV_PATH})`
       );
       if (includeConfig) {
         const cfg = {
-          startCapital: comp.startCapital,
-          targetCapital: comp.targetCapital,
-          totalDays: comp.totalDays,
-          startDate: comp.startDate,
-          mode: comp.mode,
-          sourceNames: comp.sourceNames
+          activeGoalId: store.activeGoalId,
+          goals: store.goals.map((g) => ({
+            id: g.id,
+            name: g.name,
+            startCapital: g.startCapital,
+            targetCapital: g.targetCapital,
+            totalDays: g.totalDays,
+            startDate: g.startDate,
+            mode: g.mode,
+            sourceNames: g.sourceNames
+          }))
         };
         await window.TrackApp.putRepoFileText(
           COMP_CFG_PATH,
@@ -482,15 +633,44 @@
       if (cfgFile && cfgFile.text) {
         try {
           const cfg = JSON.parse(cfgFile.text);
-          if (Number(cfg.startCapital) > 0) comp.startCapital = Number(cfg.startCapital);
-          if (Number(cfg.targetCapital) > 0) comp.targetCapital = Number(cfg.targetCapital);
-          if (Number(cfg.totalDays) >= 1) comp.totalDays = Math.round(Number(cfg.totalDays));
-          if (typeof cfg.startDate === "string") comp.startDate = cfg.startDate;
-          if (cfg.mode === "dynamic" || cfg.mode === "fixed") comp.mode = cfg.mode;
-          if (Array.isArray(cfg.sourceNames) && cfg.sourceNames.length === 5) {
-            comp.sourceNames = cfg.sourceNames.map((n, i) => String(n || "").trim() || `Source ${i + 1}`);
+          const existingById = {};
+          store.goals.forEach((g) => {
+            existingById[g.id] = g;
+          });
+
+          if (Array.isArray(cfg.goals) && cfg.goals.length > 0) {
+            store.goals = cfg.goals.map((rawG, idx) => {
+              const norm = normalizeGoal(rawG, idx);
+              const prev = existingById[norm.id];
+              if (prev) {
+                norm.days = prev.days;
+                norm.rules = prev.rules;
+              }
+              return norm;
+            });
+            if (store.goals.some((g) => g.id === cfg.activeGoalId)) {
+              store.activeGoalId = cfg.activeGoalId;
+            } else {
+              store.activeGoalId = store.goals[0].id;
+            }
+            changed = true;
+          } else {
+            // Legacy single-goal config JSON
+            const curFirst = existingById["goal-1"] || store.goals[0];
+            const migrated = normalizeGoal(
+              {
+                ...cfg,
+                id: "goal-1",
+                name: cfg.name || (curFirst ? curFirst.name : "Goal 1"),
+                days: curFirst ? curFirst.days : {},
+                rules: curFirst ? curFirst.rules : {}
+              },
+              0
+            );
+            store.goals = [migrated];
+            store.activeGoalId = migrated.id;
+            changed = true;
           }
-          changed = true;
         } catch {
           // Ignore malformed JSON
         }
@@ -498,13 +678,25 @@
 
       if (csvFile && typeof csvFile.text === "string") {
         const parsed = parseCompCSV(csvFile.text);
-        if (
+        const hasToken = window.TrackApp.hasSyncToken();
+
+        if (parsed.mode === "multi") {
+          const hasAnyRows = Object.keys(parsed.byGoal).length > 0;
+          if (hasAnyRows || hasToken) {
+            store.goals.forEach((g) => {
+              const bucket = parsed.byGoal[g.id];
+              g.days = bucket ? bucket.days : {};
+              g.rules = bucket ? bucket.rules : {};
+            });
+            changed = true;
+          }
+        } else if (
           Object.keys(parsed.days).length > 0 ||
           Object.keys(parsed.rules).length > 0 ||
-          window.TrackApp.hasSyncToken()
+          hasToken
         ) {
-          comp.days = parsed.days;
-          comp.rules = parsed.rules;
+          store.goals[0].days = parsed.days;
+          store.goals[0].rules = parsed.rules;
           changed = true;
         }
       }
@@ -527,7 +719,7 @@
   }
 
   // ==========================================================================
-  // RENDERING: KPIs, GROWTH SVG CHART, 5-SOURCE BREAKDOWN & SCHEDULE TABLE
+  // RENDERING: GOALS BAR, KPIs, GROWTH SVG CHART, 5-SOURCE BREAKDOWN & TABLE
   // ==========================================================================
 
   function formatDayCount(val) {
@@ -539,7 +731,60 @@
     return `${numStr} ${numStr === "1" ? "day" : "days"}`;
   }
 
-  function renderKPIs(s) {
+  function renderGoalsBar() {
+    const list = $("comp-goals-list");
+    const countPill = $("comp-goals-count");
+    const delBtn = $("comp-delete-goal-btn");
+    if (!list) return;
+
+    const total = store.goals.length;
+    if (countPill) {
+      countPill.textContent = `${total} ${total === 1 ? "goal" : "goals"}`;
+    }
+    if (delBtn) {
+      delBtn.hidden = total <= 1;
+    }
+
+    list.innerHTML = "";
+    store.goals.forEach((goal) => {
+      const s = computeSchedule(goal);
+      const isActive = goal.id === store.activeGoalId;
+      const pct = s.targetProfit > 0 ? (s.totalProfit / s.targetProfit) * 100 : 0;
+      const clamped = Math.max(0, Math.min(100, pct));
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "tab";
+      btn.setAttribute("aria-selected", String(isActive));
+      btn.className = `goal-chip${isActive ? " is-active" : ""}`;
+
+      btn.innerHTML = `
+        <div class="goal-chip-top">
+          <span class="goal-chip-name"></span>
+          <span class="goal-chip-pct"></span>
+        </div>
+        <span class="goal-chip-meta"></span>
+        <div class="goal-chip-bar"><div class="goal-chip-bar-fill" style="width:${clamped.toFixed(1)}%"></div></div>
+      `;
+
+      btn.querySelector(".goal-chip-name").textContent = goal.name;
+      btn.querySelector(".goal-chip-pct").textContent = `${pct.toFixed(1)}%`;
+      btn.querySelector(".goal-chip-meta").textContent =
+        `${fmt(s.currentActualCap)} / ${fmt(goal.targetCapital)} · ${s.daysCompleted}/${s.totalScheduleDays}d`;
+
+      btn.addEventListener("click", () => {
+        if (store.activeGoalId === goal.id) return;
+        store.activeGoalId = goal.id;
+        saveCompLocal();
+        syncSettingsInputsUI();
+        renderAllComp();
+      });
+
+      list.appendChild(btn);
+    });
+  }
+
+  function renderKPIs(comp, s) {
     $("comp-actual-cap").textContent = fmt(s.currentActualCap);
     const capDiff = s.currentActualCap - s.plannedCompareCap;
     $("comp-planned-meta").textContent =
@@ -631,15 +876,15 @@
         modeNote.textContent = "Capital ≤ 0: showing fixed plan rates until capital is positive.";
       } else {
         modeNote.textContent =
-          `Catch-Up Mode active: remaining ${s.daysRemaining} ${s.daysRemaining === 1 ? "day" : "days"} require ${(s.activeRate * 100).toFixed(2)}%/day from ${fmt(s.currentActualCap)}.`;
+          `[${comp.name}] Catch-Up Mode: remaining ${s.daysRemaining} ${s.daysRemaining === 1 ? "day" : "days"} require ${(s.activeRate * 100).toFixed(2)}%/day from ${fmt(s.currentActualCap)}.`;
       }
     } else {
       modeNote.textContent =
-        `Fixed compounding rate: ${(s.fixedRate * 100).toFixed(4)}% per day (${fmt(comp.startCapital)} → ${fmt(comp.targetCapital)}).`;
+        `[${comp.name}] Fixed rate: ${(s.fixedRate * 100).toFixed(4)}%/day (${fmt(comp.startCapital)} → ${fmt(comp.targetCapital)}).`;
     }
   }
 
-  function renderGrowthChart(s) {
+  function renderGrowthChart(comp, s) {
     const host = $("comp-growth-chart");
     host.innerHTML = "";
 
@@ -666,8 +911,6 @@
     const xOf = (day) => padL + (day / spanDays) * plotW;
     const yOf = (val) => padT + plotH - ((val - minY) / spanY) * plotH;
 
-    const plannedPts = [`0,${comp.startCapital}`];
-    const actualPts = [`0,${comp.startCapital}`];
     const plannedCoords = [[xOf(0), yOf(comp.startCapital)]];
     const actualCoords = [[xOf(0), yOf(comp.startCapital)]];
 
@@ -685,7 +928,6 @@
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
     svg.setAttribute("class", "growth-svg");
 
-    // Horizontal grid lines (4 ticks)
     for (let i = 0; i <= 3; i++) {
       const val = minY + (spanY * i) / 3;
       const y = yOf(val);
@@ -706,7 +948,6 @@
       svg.appendChild(lbl);
     }
 
-    // X axis labels (Day 1, mid, end)
     const tickDays = [0, Math.round(spanDays / 3), Math.round((spanDays * 2) / 3), spanDays];
     [...new Set(tickDays)].forEach((d) => {
       const txt = document.createElementNS(svgNS, "text");
@@ -718,14 +959,12 @@
       svg.appendChild(txt);
     });
 
-    // Planned line (dashed indigo)
     const plannedLine = document.createElementNS(svgNS, "polyline");
     plannedLine.setAttribute("fill", "none");
     plannedLine.setAttribute("points", toPolyline(plannedCoords));
     plannedLine.setAttribute("class", "curve-planned");
     svg.appendChild(plannedLine);
 
-    // Actual line (solid emerald)
     if (actualCoords.length > 1) {
       const actualLine = document.createElementNS(svgNS, "polyline");
       actualLine.setAttribute("fill", "none");
@@ -787,7 +1026,7 @@
     });
   }
 
-  function renderScheduleTable(s) {
+  function renderScheduleTable(comp, s) {
     const thead = $("comp-table-head");
     const tbody = $("comp-table-body");
 
@@ -848,7 +1087,6 @@
 
       tr.append(dayTd, dateTd, planCapTd, dailyTargetTd, perSrcTd);
 
-      // 5 editable source inputs (locked on 24h Punishment Pause day)
       for (let idx = 0; idx < 5; idx++) {
         const td = document.createElement("td");
         td.className = "src-input-cell";
@@ -874,10 +1112,11 @@
           }
 
           inp.addEventListener("change", () => {
+            const curGoal = getActiveGoal();
             const valStr = inp.value.trim();
             const dayKey = String(r.day);
-            const curArr = Array.isArray(comp.days[dayKey])
-              ? [...comp.days[dayKey]]
+            const curArr = Array.isArray(curGoal.days[dayKey])
+              ? [...curGoal.days[dayKey]]
               : [null, null, null, null, null];
 
             if (valStr === "") {
@@ -888,9 +1127,9 @@
             }
 
             if (curArr.every((v) => v === null)) {
-              delete comp.days[dayKey];
+              delete curGoal.days[dayKey];
             } else {
-              comp.days[dayKey] = curArr;
+              curGoal.days[dayKey] = curArr;
             }
 
             saveCompLocal();
@@ -963,7 +1202,7 @@
               : `Day ${r.day}: Rules not marked yet (Gray) — tap to mark`;
         ruleBtn.title = ruleLabel;
         ruleBtn.setAttribute("aria-label", ruleLabel);
-        ruleBtn.addEventListener("click", () => openRuleModal(r, s));
+        ruleBtn.addEventListener("click", () => openRuleModal(comp, r, s));
         ruleTd.appendChild(ruleBtn);
       }
 
@@ -972,7 +1211,7 @@
     });
   }
 
-  function renderRulesSummary(s) {
+  function renderRulesSummary(comp, s) {
     const pill = $("comp-rules-score");
     if (pill) {
       let followed = 0;
@@ -988,8 +1227,8 @@
         pill.hidden = false;
         pill.textContent =
           s.pauseCount > 0
-            ? `${followed} followed · ${missed} missed · ${s.pauseCount} pause`
-            : `${followed} followed · ${missed} missed`;
+            ? `${comp.name}: ${followed} followed · ${missed} missed · ${s.pauseCount} pause`
+            : `${comp.name}: ${followed} followed · ${missed} missed`;
       }
     }
 
@@ -999,33 +1238,33 @@
       banner.hidden = false;
       banner.className = "pause-banner is-active-pause";
       banner.textContent =
-        `24h Punishment Pause Active (Day ${s.activeRow.day}): 3 straight missed-rule days locked today at ₹0 trading and extended your target timeline to ${s.totalScheduleDays} days (+${s.pauseCount}). Resume on Day ${s.activeRow.day + 1}.`;
+        `[${comp.name}] 24h Punishment Pause Active (Day ${s.activeRow.day}): 3 straight missed-rule days locked today at ₹0 trading and extended your target timeline to ${s.totalScheduleDays} days (+${s.pauseCount}). Resume on Day ${s.activeRow.day + 1}.`;
     } else if (s.currentOrangeStreak >= 2) {
       banner.hidden = false;
       banner.className = "pause-banner is-warning";
       banner.textContent =
-        "Discipline Warning: 2 straight days with missed rules — 1 more missed day triggers a mandatory 24h pause (₹0 trading) and adds +1 day to your target.";
+        `[${comp.name}] Discipline Warning: 2 straight days with missed rules — 1 more missed day triggers a mandatory 24h pause (₹0 trading) and adds +1 day to your target.`;
     } else if (s.pauseCount > 0) {
       banner.hidden = false;
       banner.className = "pause-banner is-info";
       banner.textContent =
-        `Punishment schedule active: ${s.pauseCount} mandatory 24h pause ${s.pauseCount === 1 ? "day" : "days"} added → ${s.totalScheduleDays}-day total timeline (${comp.totalDays} trading + ${s.pauseCount} pause).`;
+        `[${comp.name}] Punishment schedule active: ${s.pauseCount} mandatory 24h pause ${s.pauseCount === 1 ? "day" : "days"} added → ${s.totalScheduleDays}-day total timeline (${comp.totalDays} trading + ${s.pauseCount} pause).`;
     } else {
       banner.hidden = true;
     }
   }
 
-  function openRuleModal(row, schedule) {
+  function openRuleModal(comp, row, schedule) {
     pendingRuleDay = row.day;
     const modal = $("rule-confirm-modal");
     const curVal = normalizeRuleVal(comp.rules[String(row.day)]);
     const streakBefore = (schedule && schedule.orangeStreakBefore[row.day]) || 0;
     const willTriggerPause = streakBefore >= 2 && row.tradeStep && row.tradeStep < comp.totalDays;
 
-    $("rule-confirm-title").textContent = `Day ${row.day}${row.date ? ` (${row.date})` : ""} — Followed Rules?`;
+    $("rule-confirm-title").textContent = `${comp.name} · Day ${row.day}${row.date ? ` (${row.date})` : ""} — Followed Rules?`;
     if (willTriggerPause && curVal !== "orange") {
       $("rule-confirm-text").textContent =
-        `Heads up: 2 straight days before Day ${row.day} were missed. Confirming Orange makes 3 straight days — Day ${row.day + 1} will lock as a 24h Pause (₹0) and add +1 day to your target!`;
+        `Heads up: 2 straight days before Day ${row.day} were missed. Confirming Orange makes 3 straight days — Day ${row.day + 1} will lock as a 24h Pause (₹0) and add +1 day to this goal's target!`;
     } else if (curVal) {
       $("rule-confirm-text").textContent =
         `Current mark: ${curVal === "green" ? "Followed (Green)" : "Not Followed (Orange)"}. Confirm a new status below:`;
@@ -1048,13 +1287,14 @@
 
     const applyStatus = (nextStatus) => {
       if (!pendingRuleDay) return;
+      const comp = getActiveGoal();
       const key = String(pendingRuleDay);
       if (nextStatus === "green" || nextStatus === "orange") {
         comp.rules[key] = nextStatus;
       } else {
         delete comp.rules[key];
       }
-      const dayLabel = `Day ${pendingRuleDay}`;
+      const dayLabel = `${comp.name} · Day ${pendingRuleDay}`;
       close();
       saveCompLocal();
       renderAllComp();
@@ -1082,6 +1322,87 @@
     });
   }
 
+  function setupNewGoalModal() {
+    const modal = $("new-goal-modal");
+    if (!modal) return;
+
+    const open = () => {
+      $("new-goal-name").value = `Goal ${store.goals.length + 1}`;
+      $("new-goal-start").value = 5000;
+      $("new-goal-target").value = 55000;
+      $("new-goal-days").value = 30;
+      $("new-goal-date").value = todayLocalISO();
+      $("new-goal-mode").value = "dynamic";
+      [1, 2, 3, 4, 5].forEach((n) => {
+        $(`new-goal-src-${n}`).value = `Source ${n}`;
+      });
+      modal.hidden = false;
+      setTimeout(() => $("new-goal-name").select(), 40);
+    };
+
+    const close = () => {
+      modal.hidden = true;
+    };
+
+    $("comp-new-goal-btn").addEventListener("click", open);
+    $("new-goal-close-btn").addEventListener("click", close);
+    $("new-goal-cancel-btn").addEventListener("click", close);
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) close();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.hidden) close();
+    });
+
+    $("new-goal-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = $("new-goal-name").value.trim().slice(0, 36);
+      const sCap = parseFloat($("new-goal-start").value);
+      const tCap = parseFloat($("new-goal-target").value);
+      const days = parseInt($("new-goal-days").value, 10);
+      const startDate = $("new-goal-date").value;
+      const mode = $("new-goal-mode").value === "fixed" ? "fixed" : "dynamic";
+      const srcNames = [1, 2, 3, 4, 5].map(
+        (n) => $(`new-goal-src-${n}`).value.trim() || `Source ${n}`
+      );
+
+      if (!name) {
+        window.TrackApp.showToast("Please enter a Goal Name.");
+        return;
+      }
+      if (!(sCap > 0) || !(tCap > sCap) || !(days >= 1 && days <= 3650)) {
+        window.TrackApp.showToast("Target Capital must exceed Starting Capital and Days >= 1.");
+        return;
+      }
+
+      const id = `goal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+      const newGoal = normalizeGoal(
+        {
+          id,
+          name,
+          startCapital: Number(sCap.toFixed(2)),
+          targetCapital: Number(tCap.toFixed(2)),
+          totalDays: days,
+          startDate,
+          mode,
+          sourceNames: srcNames,
+          days: {},
+          rules: {}
+        },
+        store.goals.length
+      );
+
+      store.goals.push(newGoal);
+      store.activeGoalId = newGoal.id;
+      close();
+      saveCompLocal();
+      syncSettingsInputsUI();
+      renderAllComp();
+      window.TrackApp.showToast(`Created goal "${newGoal.name}"`);
+      await pushCompToRepo(true);
+    });
+  }
+
   function escapeHTML(str) {
     return String(str)
       .replace(/&/g, "&amp;")
@@ -1091,19 +1412,23 @@
   }
 
   function renderAllComp() {
-    const schedule = computeSchedule();
-    renderKPIs(schedule);
-    renderRulesSummary(schedule);
-    renderGrowthChart(schedule);
+    const comp = getActiveGoal();
+    const schedule = computeSchedule(comp);
+    renderGoalsBar();
+    renderKPIs(comp, schedule);
+    renderRulesSummary(comp, schedule);
+    renderGrowthChart(comp, schedule);
     renderSourceBreakdown(schedule);
-    renderScheduleTable(schedule);
+    renderScheduleTable(comp, schedule);
   }
 
   // ==========================================================================
-  // SETTINGS, MODE TOGGLE, EXPORT & RESET
+  // SETTINGS, MODE TOGGLE, EXPORT, DELETE & RESET
   // ==========================================================================
 
   function syncSettingsInputsUI() {
+    const comp = getActiveGoal();
+    if ($("comp-goal-name")) $("comp-goal-name").value = comp.name;
     $("comp-start-cap").value = comp.startCapital;
     $("comp-target-cap").value = comp.targetCapital;
     $("comp-days").value = comp.totalDays;
@@ -1119,7 +1444,6 @@
   function setupCompControls() {
     syncSettingsInputsUI();
 
-    // Toggle Settings panel
     $("comp-settings-toggle").addEventListener("click", () => {
       const body = $("comp-settings-body");
       body.hidden = !body.hidden;
@@ -1129,6 +1453,7 @@
     // Mode toggle (Fixed vs Dynamic Catch-Up)
     document.querySelectorAll(".mode-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const comp = getActiveGoal();
         const nextMode = btn.dataset.mode;
         if (!nextMode || nextMode === comp.mode) return;
         comp.mode = nextMode;
@@ -1142,6 +1467,8 @@
     // Save Plan Settings with Confirmation
     $("comp-settings-form").addEventListener("submit", (e) => {
       e.preventDefault();
+      const comp = getActiveGoal();
+      const gName = ($("comp-goal-name") ? $("comp-goal-name").value.trim() : "") || comp.name;
       const sCap = parseFloat($("comp-start-cap").value);
       const tCap = parseFloat($("comp-target-cap").value);
       const days = parseInt($("comp-days").value, 10);
@@ -1156,10 +1483,11 @@
       }
 
       window.TrackApp.openConfirm({
-        title: "Save Compounding Plan?",
-        text: `Update plan to ${fmt(sCap)} → ${fmt(tCap)} over ${days} days across 5 sources?`,
+        title: `Save "${gName}" Settings?`,
+        text: `Update "${gName}" to ${fmt(sCap)} → ${fmt(tCap)} over ${days} days across 5 sources?`,
         confirmLabel: "Confirm Save",
         onConfirm: async () => {
+          comp.name = gName.slice(0, 36);
           comp.startCapital = Number(sCap.toFixed(2));
           comp.targetCapital = Number(tCap.toFixed(2));
           comp.totalDays = days;
@@ -1167,40 +1495,63 @@
           comp.sourceNames = srcNames;
           saveCompLocal();
           renderAllComp();
-          window.TrackApp.showToast("Compounding plan saved");
+          window.TrackApp.showToast(`Saved "${comp.name}" settings`);
           await pushCompToRepo(true);
         }
       });
     });
 
-    // Export CSV
+    // Delete Active Goal (only when >1 goal exists)
+    $("comp-delete-goal-btn").addEventListener("click", () => {
+      if (store.goals.length <= 1) return;
+      const target = getActiveGoal();
+      window.TrackApp.openConfirm({
+        title: "Delete Goal?",
+        text: `Permanently delete "${target.name}" and all its logged daily entries? Other goals stay untouched.`,
+        confirmLabel: "Delete Goal",
+        onConfirm: async () => {
+          store.goals = store.goals.filter((g) => g.id !== target.id);
+          store.activeGoalId = store.goals[0].id;
+          saveCompLocal();
+          syncSettingsInputsUI();
+          renderAllComp();
+          window.TrackApp.showToast(`Deleted goal "${target.name}"`);
+          await pushCompToRepo(true);
+        }
+      });
+    });
+
+    // Export CSV (Active Goal)
     $("comp-export-csv-btn").addEventListener("click", () => {
-      const schedule = computeSchedule();
-      const csv = serializeCompCSV(schedule);
+      const comp = getActiveGoal();
+      const schedule = computeSchedule(comp);
+      const csv = serializeGoalCSV(comp, schedule);
+      const slug = comp.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "goal";
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `track-compounding-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `track-${slug}-${new Date().toISOString().slice(0, 10)}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      window.TrackApp.showToast("Exported 30-day compounding CSV");
+      window.TrackApp.showToast(`Exported "${comp.name}" CSV`);
     });
 
-    // Reset / New Cycle
+    // Reset / New Cycle (Active Goal Only)
     $("comp-reset-btn").addEventListener("click", () => {
+      const comp = getActiveGoal();
       window.TrackApp.openConfirm({
-        title: "Start New Compounding Cycle?",
-        text: "This clears all logged daily 5-source entries for the current cycle while keeping your plan settings.",
+        title: `Reset "${comp.name}" Cycle?`,
+        text: `This clears all logged daily 5-source entries and rule marks for "${comp.name}" while keeping its settings and other goals.`,
         confirmLabel: "Reset Cycle",
         onConfirm: async () => {
           comp.days = {};
           comp.rules = {};
           saveCompLocal();
           renderAllComp();
-          window.TrackApp.showToast("Compounding cycle reset");
+          window.TrackApp.showToast(`Reset "${comp.name}" cycle`);
           await pushCompToRepo(false);
         }
       });
@@ -1224,6 +1575,7 @@
 
   setupViewTabs();
   setupCompControls();
+  setupNewGoalModal();
   setupRuleModal();
   renderAllComp();
 

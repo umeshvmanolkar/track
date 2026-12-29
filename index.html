@@ -41,7 +41,7 @@
 
     <!-- Primary Navigation Tabs -->
     <nav class="view-tabs" aria-label="Tracker Views">
-      <button type="button" class="view-tab is-active" data-view="compounding">30-Day Compounding (5 Sources)</button>
+      <button type="button" class="view-tab is-active" data-view="compounding">Compounding Goals (5 Sources)</button>
       <button type="button" class="view-tab" data-view="ledger">General Ledger &amp; Withdrawals</button>
     </nav>
 
@@ -126,9 +126,24 @@
     </section>
 
     <!-- ================================================================
-         VIEW 1: 30-DAY 5-SOURCE DAILY COMPOUNDING TRACKER
+         VIEW 1: MULTI-GOAL 5-SOURCE DAILY COMPOUNDING TRACKER
          ================================================================ -->
     <div id="view-compounding" class="view-section">
+      <!-- 0. Multi-Goal Switcher Bar -->
+      <section class="panel goals-bar-panel" aria-label="Goals Switcher">
+        <div class="goals-bar-head">
+          <div class="goals-title-group">
+            <span class="goals-label">Your Goals</span>
+            <span class="goals-count-pill" id="comp-goals-count">1 goal</span>
+          </div>
+          <div class="goals-bar-actions">
+            <button type="button" class="primary-btn goal-add-btn" id="comp-new-goal-btn">+ New Goal</button>
+            <button type="button" class="ghost-btn goal-del-btn" id="comp-delete-goal-btn" hidden>Delete Goal</button>
+          </div>
+        </div>
+        <div class="goals-tabs-row" id="comp-goals-list" role="tablist" aria-label="Select Goal"></div>
+      </section>
+
       <!-- 1. Top Summary KPI Cards -->
       <section class="comp-kpi-grid" aria-label="Compounding Summary">
         <article class="stat-card stat-balance">
@@ -186,7 +201,11 @@
 
         <div id="comp-settings-body" class="comp-settings-body" hidden>
           <form id="comp-settings-form" class="comp-settings-form">
-            <div class="settings-grid">
+            <div class="settings-grid settings-grid-5">
+              <div class="field">
+                <label for="comp-goal-name">Goal Name</label>
+                <input type="text" id="comp-goal-name" maxlength="36" required />
+              </div>
               <div class="field">
                 <label for="comp-start-cap">Starting Capital</label>
                 <input type="number" id="comp-start-cap" min="1" step="100" required />
@@ -514,6 +533,77 @@
             <button type="button" class="ghost-btn" id="sync-pull-btn">Pull Latest from Repo</button>
             <button type="button" class="ghost-btn" id="sync-disconnect-btn">Disconnect</button>
           </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- New Goal Modal -->
+  <div class="modal-backdrop" id="new-goal-modal" hidden role="dialog" aria-modal="true" aria-labelledby="new-goal-title">
+    <div class="confirm-card new-goal-card">
+      <div class="panel-head" style="margin-bottom: 10px;">
+        <h3 id="new-goal-title" style="margin: 0;">Create New Goal</h3>
+        <button type="button" class="ghost-btn" id="new-goal-close-btn">✕</button>
+      </div>
+      <form id="new-goal-form" class="comp-settings-form">
+        <div class="field">
+          <label for="new-goal-name">Goal Name</label>
+          <input type="text" id="new-goal-name" maxlength="36" placeholder="e.g. Swing Account, Savings, Goal 2" required />
+        </div>
+
+        <div class="new-goal-grid">
+          <div class="field">
+            <label for="new-goal-start">Starting Capital</label>
+            <input type="number" id="new-goal-start" min="1" step="100" value="5000" required />
+          </div>
+          <div class="field">
+            <label for="new-goal-target">Target Capital</label>
+            <input type="number" id="new-goal-target" min="2" step="100" value="55000" required />
+          </div>
+          <div class="field">
+            <label for="new-goal-days">Duration (Days)</label>
+            <input type="number" id="new-goal-days" min="1" max="3650" step="1" value="30" required />
+          </div>
+          <div class="field">
+            <label for="new-goal-date">Start Date (Optional)</label>
+            <input type="date" id="new-goal-date" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="new-goal-mode">Calculation Mode</label>
+          <select id="new-goal-mode">
+            <option value="dynamic" selected>Dynamic Catch-Up (recommended)</option>
+            <option value="fixed">Fixed Plan</option>
+          </select>
+        </div>
+
+        <div class="new-goal-sources-grid">
+          <div class="field">
+            <label for="new-goal-src-1">Source 1</label>
+            <input type="text" id="new-goal-src-1" maxlength="24" value="Source 1" required />
+          </div>
+          <div class="field">
+            <label for="new-goal-src-2">Source 2</label>
+            <input type="text" id="new-goal-src-2" maxlength="24" value="Source 2" required />
+          </div>
+          <div class="field">
+            <label for="new-goal-src-3">Source 3</label>
+            <input type="text" id="new-goal-src-3" maxlength="24" value="Source 3" required />
+          </div>
+          <div class="field">
+            <label for="new-goal-src-4">Source 4</label>
+            <input type="text" id="new-goal-src-4" maxlength="24" value="Source 4" required />
+          </div>
+          <div class="field">
+            <label for="new-goal-src-5">Source 5</label>
+            <input type="text" id="new-goal-src-5" maxlength="24" value="Source 5" required />
+          </div>
+        </div>
+
+        <div class="confirm-actions" style="margin-top: 6px;">
+          <button type="button" class="ghost-btn confirm-cancel" id="new-goal-cancel-btn">Cancel</button>
+          <button type="submit" class="primary-btn confirm-ok">Create Goal</button>
         </div>
       </form>
     </div>
