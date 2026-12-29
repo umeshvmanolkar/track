@@ -8,6 +8,11 @@
   const $ = (id) => document.getElementById(id);
 
   const DEFAULT_SOURCES = ["Source 1", "Source 2", "Source 3", "Source 4", "Source 5"];
+  const MAX_SOURCES = 12;
+
+  function makeSourceLabels(count) {
+    return Array.from({ length: count }, (_, i) => `Source ${i + 1}`);
+  }
 
   function normalizeRuleVal(raw) {
     const s = String(raw || "").trim().toLowerCase();
@@ -36,6 +41,13 @@
       });
     }
 
+    const sourceNames =
+      Array.isArray(g.sourceNames) && g.sourceNames.length >= 1
+        ? g.sourceNames
+            .slice(0, MAX_SOURCES)
+            .map((n, i) => String(n || "").trim().slice(0, 24) || `Source ${i + 1}`)
+        : [...DEFAULT_SOURCES];
+
     return {
       id,
       name,
@@ -44,10 +56,7 @@
       totalDays,
       startDate: typeof g.startDate === "string" ? g.startDate : "",
       mode: g.mode === "dynamic" ? "dynamic" : "fixed",
-      sourceNames:
-        Array.isArray(g.sourceNames) && g.sourceNames.length === 5
-          ? g.sourceNames.map((n, i) => String(n || "").trim() || `Source ${i + 1}`)
-          : [...DEFAULT_SOURCES],
+      sourceNames,
       days: g.days && typeof g.days === "object" ? g.days : {},
       rules: cleanRules
     };
@@ -81,6 +90,8 @@
   let store = loadCompStore();
   let syncDebounceTimer = null;
   let pendingRuleDay = null;
+  let draftSettingsSources = [];
+  let draftNewGoalSources = [];
 
   function getActiveGoal() {
     const found = store.goals.find((g) => g.id === store.activeGoalId);
@@ -134,6 +145,7 @@
     const startCap = comp.startCapital;
     const targetCap = comp.targetCapital;
     const totalDays = comp.totalDays;
+    const numSources = Math.max(1, comp.sourceNames.length);
     const fixedRate = Math.pow(targetCap / startCap, 1 / totalDays) - 1;
 
     // 1. Build calendar rows, inserting a 24h Punishment Pause day (₹0 earning, +1 calendar day)
@@ -171,7 +183,7 @@
           plannedCap: prevFixedCap,
           dailyTarget: 0,
           perSourceTarget: 0,
-          sources: [null, null, null, null, null],
+          sources: Array(numSources).fill(null),
           hasEntry: false,
           actualTotal: null,
           cumActualCap: null,
@@ -184,13 +196,11 @@
       const fixedPrevCap = startCap * Math.pow(1 + fixedRate, tradeStep - 1);
       const fixedCap = startCap * Math.pow(1 + fixedRate, tradeStep);
       const fixedProfit = fixedCap - fixedPrevCap;
-      const fixedPerSrc = fixedProfit / 5;
+      const fixedPerSrc = fixedProfit / numSources;
       prevFixedCap = fixedCap;
 
-      const rawSources = Array.isArray(comp.days[String(calDay)])
-        ? comp.days[String(calDay)]
-        : [null, null, null, null, null];
-      const sources = [0, 1, 2, 3, 4].map((i) => {
+      const rawSources = Array.isArray(comp.days[String(calDay)]) ? comp.days[String(calDay)] : [];
+      const sources = Array.from({ length: numSources }, (_, i) => {
         const v = rawSources[i];
         return v === null || v === undefined || v === "" || Number.isNaN(Number(v)) ? null : Number(v);
       });
@@ -289,7 +299,7 @@
             dynCap += scaledProfit;
             r.plannedCap = dynCap;
             r.dailyTarget = scaledProfit;
-            r.perSourceTarget = scaledProfit / 5;
+            r.perSourceTarget = scaledProfit / numSources;
           }
         }
       }
@@ -305,8 +315,8 @@
       else break;
     }
 
-    const sourceStats = [0, 1, 2, 3, 4].map((idx) => ({
-      name: comp.sourceNames[idx] || `Source ${idx + 1}`,
+    const sourceStats = comp.sourceNames.map((name, idx) => ({
+      name: name || `Source ${idx + 1}`,
       total: 0,
       wins: 0,
       loggedDays: 0
@@ -476,7 +486,9 @@
 
   function serializeAllGoalsCSV() {
     const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const srcCols = store.goals.length === 1 ? store.goals[0].sourceNames : DEFAULT_SOURCES;
+    const maxSources = Math.max(1, ...store.goals.map((g) => g.sourceNames.length));
+    const srcCols =
+      store.goals.length === 1 ? store.goals[0].sourceNames : makeSourceLabels(maxSources);
     const header = [
       "Goal ID",
       "Goal Name",
@@ -498,6 +510,8 @@
     const lines = [];
     store.goals.forEach((goal) => {
       const s = computeSchedule(goal);
+      const padCount = Math.max(0, maxSources - goal.sourceNames.length);
+      const padCells = Array(padCount).fill("");
       s.rows.forEach((r) => {
         lines.push(
           [
@@ -506,6 +520,7 @@
             r.day,
             r.date || "",
             ...r.sources.map((v) => (!r.isPauseDay && v !== null ? v.toFixed(2) : "")),
+            ...padCells,
             r.plannedCap.toFixed(2),
             r.dailyTarget.toFixed(2),
             r.perSourceTarget.toFixed(2),
@@ -531,11 +546,18 @@
     if (lines.length === 0) return { mode: "legacy", days: {}, rules: {} };
 
     const firstRow = parseCSVRow(lines[0]);
-    const firstColLower = String(firstRow[0] || "").toLowerCase();
+    const headerLower = firstRow.map((c) => String(c || "").toLowerCase());
+    const firstColLower = headerLower[0] || "";
     const isMulti = firstColLower === "goal id";
-    const startIdx = firstColLower === "goal id" || firstColLower === "day" ? 1 : 0;
+    const hasHeader = firstColLower === "goal id" || firstColLower === "day";
+    const startIdx = hasHeader ? 1 : 0;
+    const plannedIdx = headerLower.indexOf("planned capital");
+    const rulesHeaderIdx = headerLower.indexOf("rules followed");
 
     if (isMulti) {
+      const srcStart = 4;
+      const srcEnd = plannedIdx > srcStart ? plannedIdx : 9;
+      const rulesIdx = rulesHeaderIdx >= 0 ? rulesHeaderIdx : srcEnd + 7;
       const byGoal = {};
       for (let i = startIdx; i < lines.length; i++) {
         const parts = parseCSVRow(lines[i]);
@@ -544,16 +566,20 @@
         if (!goalId || !(dayNum >= 1)) continue;
         if (!byGoal[goalId]) byGoal[goalId] = { days: {}, rules: {} };
 
-        const srcVals = [4, 5, 6, 7, 8].map((idx) => {
+        const srcVals = [];
+        for (let idx = srcStart; idx < srcEnd; idx++) {
           const raw = parts[idx];
-          if (raw === undefined || raw === "") return null;
-          const num = parseFloat(raw);
-          return Number.isNaN(num) ? null : Number(num.toFixed(2));
-        });
+          if (raw === undefined || raw === "") {
+            srcVals.push(null);
+          } else {
+            const num = parseFloat(raw);
+            srcVals.push(Number.isNaN(num) ? null : Number(num.toFixed(2)));
+          }
+        }
         if (srcVals.some((v) => v !== null)) {
           byGoal[goalId].days[String(dayNum)] = srcVals;
         }
-        const ruleVal = normalizeRuleVal(parts[16]);
+        const ruleVal = normalizeRuleVal(parts[rulesIdx]);
         if (ruleVal) {
           byGoal[goalId].rules[String(dayNum)] = ruleVal;
         }
@@ -562,22 +588,29 @@
     }
 
     // Legacy single-goal CSV
+    const srcStart = 2;
+    const srcEnd = plannedIdx > srcStart ? plannedIdx : 7;
+    const rulesIdx = rulesHeaderIdx >= 0 ? rulesHeaderIdx : srcEnd + 7;
     const days = {};
     const rules = {};
     for (let i = startIdx; i < lines.length; i++) {
       const parts = parseCSVRow(lines[i]);
       const dayNum = parseInt(parts[0], 10);
       if (!(dayNum >= 1)) continue;
-      const srcVals = [2, 3, 4, 5, 6].map((idx) => {
+      const srcVals = [];
+      for (let idx = srcStart; idx < srcEnd; idx++) {
         const raw = parts[idx];
-        if (raw === undefined || raw === "") return null;
-        const num = parseFloat(raw);
-        return Number.isNaN(num) ? null : Number(num.toFixed(2));
-      });
+        if (raw === undefined || raw === "") {
+          srcVals.push(null);
+        } else {
+          const num = parseFloat(raw);
+          srcVals.push(Number.isNaN(num) ? null : Number(num.toFixed(2)));
+        }
+      }
       if (srcVals.some((v) => v !== null)) {
         days[String(dayNum)] = srcVals;
       }
-      const ruleVal = normalizeRuleVal(parts[14]);
+      const ruleVal = normalizeRuleVal(parts[rulesIdx]);
       if (ruleVal) {
         rules[String(dayNum)] = ruleVal;
       }
@@ -685,7 +718,14 @@
           if (hasAnyRows || hasToken) {
             store.goals.forEach((g) => {
               const bucket = parsed.byGoal[g.id];
-              g.days = bucket ? bucket.days : {};
+              const trimmedDays = {};
+              if (bucket) {
+                Object.entries(bucket.days).forEach(([dk, arr]) => {
+                  const sliced = arr.slice(0, g.sourceNames.length);
+                  if (sliced.some((v) => v !== null)) trimmedDays[dk] = sliced;
+                });
+              }
+              g.days = trimmedDays;
               g.rules = bucket ? bucket.rules : {};
             });
             changed = true;
@@ -695,8 +735,14 @@
           Object.keys(parsed.rules).length > 0 ||
           hasToken
         ) {
-          store.goals[0].days = parsed.days;
-          store.goals[0].rules = parsed.rules;
+          const g0 = store.goals[0];
+          const trimmedDays = {};
+          Object.entries(parsed.days).forEach(([dk, arr]) => {
+            const sliced = arr.slice(0, g0.sourceNames.length);
+            if (sliced.some((v) => v !== null)) trimmedDays[dk] = sliced;
+          });
+          g0.days = trimmedDays;
+          g0.rules = parsed.rules;
           changed = true;
         }
       }
@@ -1029,6 +1075,20 @@
   function renderScheduleTable(comp, s) {
     const thead = $("comp-table-head");
     const tbody = $("comp-table-body");
+    const numSources = comp.sourceNames.length;
+    const table = thead.closest ? thead.closest("table") : null;
+    if (table) {
+      table.style.minWidth = `${Math.max(780, 620 + numSources * 105)}px`;
+    }
+
+    const breakdownTitle = $("comp-breakdown-title");
+    if (breakdownTitle) {
+      breakdownTitle.textContent = `${numSources}-Source Contribution & Win Rate`;
+    }
+    const scheduleTitle = $("comp-schedule-title");
+    if (scheduleTitle) {
+      scheduleTitle.textContent = `Daily ${numSources}-Source Log & Schedule`;
+    }
 
     thead.innerHTML = `
       <tr>
@@ -1036,7 +1096,7 @@
         <th>Date</th>
         <th>Planned Cap</th>
         <th>Daily Target</th>
-        <th>÷5 Target</th>
+        <th>÷${numSources} Target</th>
         ${comp.sourceNames.map((n) => `<th class="src-col">${escapeHTML(n)}</th>`).join("")}
         <th>Actual Total</th>
         <th title="Daily profit achieved as % of overall Target Profit">Target %</th>
@@ -1087,7 +1147,7 @@
 
       tr.append(dayTd, dateTd, planCapTd, dailyTargetTd, perSrcTd);
 
-      for (let idx = 0; idx < 5; idx++) {
+      for (let idx = 0; idx < numSources; idx++) {
         const td = document.createElement("td");
         td.className = "src-input-cell";
         const inp = document.createElement("input");
@@ -1113,11 +1173,13 @@
 
           inp.addEventListener("change", () => {
             const curGoal = getActiveGoal();
+            const nSrc = curGoal.sourceNames.length;
             const valStr = inp.value.trim();
             const dayKey = String(r.day);
-            const curArr = Array.isArray(curGoal.days[dayKey])
-              ? [...curGoal.days[dayKey]]
-              : [null, null, null, null, null];
+            const existing = Array.isArray(curGoal.days[dayKey]) ? curGoal.days[dayKey] : [];
+            const curArr = Array.from({ length: nSrc }, (_, i) =>
+              existing[i] !== undefined ? existing[i] : null
+            );
 
             if (valStr === "") {
               curArr[idx] = null;
@@ -1322,9 +1384,66 @@
     });
   }
 
+  function nextSourceDefaultName(draftItems) {
+    const used = new Set(draftItems.map((d) => String(d.name || "").trim().toLowerCase()));
+    let n = draftItems.length + 1;
+    while (used.has(`source ${n}`)) n += 1;
+    return `Source ${n}`;
+  }
+
+  function renderSourceEditor(container, labelEl, addBtn, draftItems) {
+    if (!container) return;
+    if (labelEl) labelEl.textContent = `Income Sources (${draftItems.length})`;
+    if (addBtn) addBtn.disabled = draftItems.length >= MAX_SOURCES;
+
+    container.innerHTML = "";
+    draftItems.forEach((item, idx) => {
+      const wrap = document.createElement("div");
+      wrap.className = "field";
+
+      const lbl = document.createElement("label");
+      lbl.textContent = `Source ${idx + 1}`;
+
+      const row = document.createElement("div");
+      row.className = "source-edit-row";
+
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.maxLength = 24;
+      inp.required = true;
+      inp.value = item.name;
+      inp.placeholder = `Source ${idx + 1}`;
+      inp.setAttribute("aria-label", `Income Source ${idx + 1} name`);
+      inp.addEventListener("input", () => {
+        item.name = inp.value;
+      });
+
+      const remBtn = document.createElement("button");
+      remBtn.type = "button";
+      remBtn.className = "src-remove-btn";
+      remBtn.textContent = "✕";
+      remBtn.disabled = draftItems.length <= 1;
+      remBtn.title =
+        draftItems.length <= 1 ? "At least 1 source is required" : `Remove "${item.name || `Source ${idx + 1}`}"`;
+      remBtn.setAttribute("aria-label", remBtn.title);
+      remBtn.addEventListener("click", () => {
+        if (draftItems.length <= 1) return;
+        draftItems.splice(idx, 1);
+        renderSourceEditor(container, labelEl, addBtn, draftItems);
+      });
+
+      row.append(inp, remBtn);
+      wrap.append(lbl, row);
+      container.appendChild(wrap);
+    });
+  }
+
   function setupNewGoalModal() {
     const modal = $("new-goal-modal");
     if (!modal) return;
+    const srcEditor = $("new-goal-sources-editor");
+    const srcLabel = $("new-goal-sources-label");
+    const addSrcBtn = $("new-goal-add-source-btn");
 
     const open = () => {
       $("new-goal-name").value = `Goal ${store.goals.length + 1}`;
@@ -1333,9 +1452,8 @@
       $("new-goal-days").value = 30;
       $("new-goal-date").value = todayLocalISO();
       $("new-goal-mode").value = "dynamic";
-      [1, 2, 3, 4, 5].forEach((n) => {
-        $(`new-goal-src-${n}`).value = `Source ${n}`;
-      });
+      draftNewGoalSources = DEFAULT_SOURCES.map((name) => ({ origIdx: null, name }));
+      renderSourceEditor(srcEditor, srcLabel, addSrcBtn, draftNewGoalSources);
       modal.hidden = false;
       setTimeout(() => $("new-goal-name").select(), 40);
     };
@@ -1343,6 +1461,17 @@
     const close = () => {
       modal.hidden = true;
     };
+
+    if (addSrcBtn) {
+      addSrcBtn.addEventListener("click", () => {
+        if (draftNewGoalSources.length >= MAX_SOURCES) return;
+        draftNewGoalSources.push({
+          origIdx: null,
+          name: nextSourceDefaultName(draftNewGoalSources)
+        });
+        renderSourceEditor(srcEditor, srcLabel, addSrcBtn, draftNewGoalSources);
+      });
+    }
 
     $("comp-new-goal-btn").addEventListener("click", open);
     $("new-goal-close-btn").addEventListener("click", close);
@@ -1362,12 +1491,16 @@
       const days = parseInt($("new-goal-days").value, 10);
       const startDate = $("new-goal-date").value;
       const mode = $("new-goal-mode").value === "fixed" ? "fixed" : "dynamic";
-      const srcNames = [1, 2, 3, 4, 5].map(
-        (n) => $(`new-goal-src-${n}`).value.trim() || `Source ${n}`
+      const srcNames = draftNewGoalSources.map(
+        (item, idx) => String(item.name || "").trim().slice(0, 24) || `Source ${idx + 1}`
       );
 
       if (!name) {
         window.TrackApp.showToast("Please enter a Goal Name.");
+        return;
+      }
+      if (srcNames.length < 1) {
+        window.TrackApp.showToast("At least 1 income source is required.");
         return;
       }
       if (!(sCap > 0) || !(tCap > sCap) || !(days >= 1 && days <= 3650)) {
@@ -1433,9 +1566,13 @@
     $("comp-target-cap").value = comp.targetCapital;
     $("comp-days").value = comp.totalDays;
     $("comp-start-date").value = comp.startDate || "";
-    [0, 1, 2, 3, 4].forEach((i) => {
-      $(`comp-src-${i + 1}`).value = comp.sourceNames[i] || `Source ${i + 1}`;
-    });
+    draftSettingsSources = comp.sourceNames.map((name, origIdx) => ({ origIdx, name }));
+    renderSourceEditor(
+      $("comp-sources-editor"),
+      $("comp-sources-label"),
+      $("comp-add-source-btn"),
+      draftSettingsSources
+    );
     document.querySelectorAll(".mode-pill").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.mode === comp.mode);
     });
@@ -1443,6 +1580,23 @@
 
   function setupCompControls() {
     syncSettingsInputsUI();
+
+    const addSrcBtn = $("comp-add-source-btn");
+    if (addSrcBtn) {
+      addSrcBtn.addEventListener("click", () => {
+        if (draftSettingsSources.length >= MAX_SOURCES) return;
+        draftSettingsSources.push({
+          origIdx: null,
+          name: nextSourceDefaultName(draftSettingsSources)
+        });
+        renderSourceEditor(
+          $("comp-sources-editor"),
+          $("comp-sources-label"),
+          addSrcBtn,
+          draftSettingsSources
+        );
+      });
+    }
 
     $("comp-settings-toggle").addEventListener("click", () => {
       const body = $("comp-settings-body");
@@ -1473,18 +1627,38 @@
       const tCap = parseFloat($("comp-target-cap").value);
       const days = parseInt($("comp-days").value, 10);
       const startDate = $("comp-start-date").value;
-      const srcNames = [1, 2, 3, 4, 5].map(
-        (n) => $(`comp-src-${n}`).value.trim() || `Source ${n}`
-      );
+      const draftSnapshot = draftSettingsSources.map((item, idx) => ({
+        origIdx: item.origIdx,
+        name: String(item.name || "").trim().slice(0, 24) || `Source ${idx + 1}`
+      }));
 
+      if (draftSnapshot.length < 1) {
+        window.TrackApp.showToast("At least 1 income source is required.");
+        return;
+      }
       if (!(sCap > 0) || !(tCap > sCap) || !(days >= 1 && days <= 3650)) {
         window.TrackApp.showToast("Target Capital must exceed Starting Capital and Days >= 1.");
         return;
       }
 
+      const keptOrigIndices = new Set(
+        draftSnapshot.map((d) => d.origIdx).filter((i) => i !== null && i !== undefined)
+      );
+      const removedWithLogs = comp.sourceNames.filter(
+        (_, i) =>
+          !keptOrigIndices.has(i) &&
+          Object.values(comp.days).some(
+            (arr) => Array.isArray(arr) && arr[i] !== null && arr[i] !== undefined
+          )
+      );
+      const removeNote =
+        removedWithLogs.length > 0
+          ? ` (Removing ${removedWithLogs.join(", ")} will drop their logged entries.)`
+          : "";
+
       window.TrackApp.openConfirm({
         title: `Save "${gName}" Settings?`,
-        text: `Update "${gName}" to ${fmt(sCap)} → ${fmt(tCap)} over ${days} days across 5 sources?`,
+        text: `Update "${gName}" to ${fmt(sCap)} → ${fmt(tCap)} over ${days} days across ${draftSnapshot.length} ${draftSnapshot.length === 1 ? "source" : "sources"}?${removeNote}`,
         confirmLabel: "Confirm Save",
         onConfirm: async () => {
           comp.name = gName.slice(0, 36);
@@ -1492,8 +1666,23 @@
           comp.targetCapital = Number(tCap.toFixed(2));
           comp.totalDays = days;
           comp.startDate = startDate;
-          comp.sourceNames = srcNames;
+          comp.sourceNames = draftSnapshot.map((d) => d.name);
+
+          // Remap logged daily values cleanly so removing a source never shifts remaining sources
+          const nextDays = {};
+          Object.entries(comp.days).forEach(([dayKey, oldArr]) => {
+            if (!Array.isArray(oldArr)) return;
+            const remapped = draftSnapshot.map((d) =>
+              d.origIdx !== null && oldArr[d.origIdx] !== undefined ? oldArr[d.origIdx] : null
+            );
+            if (remapped.some((v) => v !== null)) {
+              nextDays[dayKey] = remapped;
+            }
+          });
+          comp.days = nextDays;
+
           saveCompLocal();
+          syncSettingsInputsUI();
           renderAllComp();
           window.TrackApp.showToast(`Saved "${comp.name}" settings`);
           await pushCompToRepo(true);
@@ -1544,7 +1733,7 @@
       const comp = getActiveGoal();
       window.TrackApp.openConfirm({
         title: `Reset "${comp.name}" Cycle?`,
-        text: `This clears all logged daily 5-source entries and rule marks for "${comp.name}" while keeping its settings and other goals.`,
+        text: `This clears all logged daily source entries and rule marks for "${comp.name}" while keeping its settings and other goals.`,
         confirmLabel: "Reset Cycle",
         onConfirm: async () => {
           comp.days = {};

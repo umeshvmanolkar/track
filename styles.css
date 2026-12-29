@@ -1969,3 +1969,70 @@ button.rule-dot:hover {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Dynamic Source Editor (Add / Remove Sources) */
+.sources-editor-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sources-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sources-editor-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.add-src-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 0.76rem;
+}
+
+.source-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.source-edit-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.src-remove-btn {
+  flex-shrink: 0;
+  width: 30px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.src-remove-btn:hover:not(:disabled) {
+  color: var(--withdraw);
+  border-color: var(--withdraw);
+  background: var(--withdraw-bg);
+}
+
+.src-remove-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}

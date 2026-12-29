@@ -41,7 +41,7 @@
 
     <!-- Primary Navigation Tabs -->
     <nav class="view-tabs" aria-label="Tracker Views">
-      <button type="button" class="view-tab is-active" data-view="compounding">Compounding Goals (5 Sources)</button>
+      <button type="button" class="view-tab is-active" data-view="compounding">Compounding Goals</button>
       <button type="button" class="view-tab" data-view="ledger">General Ledger &amp; Withdrawals</button>
     </nav>
 
@@ -105,13 +105,13 @@
           <span class="rule-num">07</span>
           <div>
             <strong>Think in cycles, not one trade</strong>
-            <span>Steady gains across 5 sources compound effortlessly over 30–60 days.</span>
+            <span>Steady gains across your income sources compound effortlessly over the cycle.</span>
           </div>
         </li>
         <li class="rule-item">
           <span class="rule-num">08</span>
           <div>
-            <strong>Stick to ÷5 per-source limits</strong>
+            <strong>Stick to per-source limits</strong>
             <span>Let Dynamic Catch-Up lower tomorrow's load naturally when ahead.</span>
           </div>
         </li>
@@ -224,27 +224,12 @@
               </div>
             </div>
 
-            <div class="sources-name-grid">
-              <div class="field">
-                <label for="comp-src-1">Source 1 Name</label>
-                <input type="text" id="comp-src-1" maxlength="24" required />
+            <div class="sources-editor-block">
+              <div class="sources-editor-head">
+                <span class="sources-editor-label" id="comp-sources-label">Income Sources (5)</span>
+                <button type="button" class="ghost-btn add-src-btn" id="comp-add-source-btn">+ Add Source</button>
               </div>
-              <div class="field">
-                <label for="comp-src-2">Source 2 Name</label>
-                <input type="text" id="comp-src-2" maxlength="24" required />
-              </div>
-              <div class="field">
-                <label for="comp-src-3">Source 3 Name</label>
-                <input type="text" id="comp-src-3" maxlength="24" required />
-              </div>
-              <div class="field">
-                <label for="comp-src-4">Source 4 Name</label>
-                <input type="text" id="comp-src-4" maxlength="24" required />
-              </div>
-              <div class="field">
-                <label for="comp-src-5">Source 5 Name</label>
-                <input type="text" id="comp-src-5" maxlength="24" required />
-              </div>
+              <div class="sources-name-grid" id="comp-sources-editor"></div>
             </div>
 
             <div class="settings-footer">
@@ -267,19 +252,19 @@
           <div id="comp-growth-chart" class="growth-chart-wrap"></div>
         </section>
 
-        <section class="panel" aria-label="5-Source Breakdown">
+        <section class="panel" aria-label="Source Breakdown">
           <div class="panel-head">
-            <h2>5-Source Contribution &amp; Win Rate</h2>
+            <h2 id="comp-breakdown-title">Source Contribution &amp; Win Rate</h2>
           </div>
           <div id="comp-source-breakdown" class="source-breakdown-list"></div>
         </section>
       </div>
 
-      <!-- 4. Daily 5-Source Log & Schedule Table -->
-      <section class="panel table-panel" aria-label="Daily 5-Source Schedule">
+      <!-- 4. Daily Source Log & Schedule Table -->
+      <section class="panel table-panel" aria-label="Daily Schedule">
         <div class="panel-head wrap-head">
           <div>
-            <h2>Daily 5-Source Log &amp; Schedule</h2>
+            <h2 id="comp-schedule-title">Daily Source Log &amp; Schedule</h2>
             <p class="table-sub">Enter actual profit/loss per source — totals, variance &amp; cumulative capital update automatically.</p>
           </div>
         </div>
@@ -578,27 +563,12 @@
           </select>
         </div>
 
-        <div class="new-goal-sources-grid">
-          <div class="field">
-            <label for="new-goal-src-1">Source 1</label>
-            <input type="text" id="new-goal-src-1" maxlength="24" value="Source 1" required />
+        <div class="sources-editor-block">
+          <div class="sources-editor-head">
+            <span class="sources-editor-label" id="new-goal-sources-label">Income Sources (5)</span>
+            <button type="button" class="ghost-btn add-src-btn" id="new-goal-add-source-btn">+ Add Source</button>
           </div>
-          <div class="field">
-            <label for="new-goal-src-2">Source 2</label>
-            <input type="text" id="new-goal-src-2" maxlength="24" value="Source 2" required />
-          </div>
-          <div class="field">
-            <label for="new-goal-src-3">Source 3</label>
-            <input type="text" id="new-goal-src-3" maxlength="24" value="Source 3" required />
-          </div>
-          <div class="field">
-            <label for="new-goal-src-4">Source 4</label>
-            <input type="text" id="new-goal-src-4" maxlength="24" value="Source 4" required />
-          </div>
-          <div class="field">
-            <label for="new-goal-src-5">Source 5</label>
-            <input type="text" id="new-goal-src-5" maxlength="24" value="Source 5" required />
-          </div>
+          <div class="new-goal-sources-grid" id="new-goal-sources-editor"></div>
         </div>
 
         <div class="confirm-actions" style="margin-top: 6px;">
