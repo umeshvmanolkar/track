@@ -6,8 +6,8 @@
       "name": "Goal 1",
       "startCapital": 1001,
       "targetCapital": 2500002,
-      "totalDays": 365,
-      "startDate": "2026-12-27",
+      "totalDays": 545,
+      "startDate": "2026-12-31",
       "mode": "dynamic",
       "earlyRate": 0.04,
       "sourceNames": [
