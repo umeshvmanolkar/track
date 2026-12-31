@@ -188,6 +188,7 @@
             <div class="mode-switch" role="group" aria-label="Target calculation mode">
               <button type="button" class="mode-pill is-active" data-mode="fixed">Fixed Plan</button>
               <button type="button" class="mode-pill" data-mode="dynamic">Dynamic Catch-Up</button>
+              <button type="button" class="mode-pill" data-mode="hybrid">Hybrid (Cap)</button>
             </div>
             <p class="mode-note" id="comp-mode-note"></p>
           </div>
@@ -222,6 +223,10 @@
                 <label for="comp-start-date">Start Date (Optional)</label>
                 <input type="date" id="comp-start-date" />
               </div>
+              <div class="field" id="comp-early-rate-wrap" hidden>
+                <label for="comp-early-rate">Early Rate (%/day)</label>
+                <input type="number" id="comp-early-rate" min="0.1" max="100" step="0.1" value="4" />
+              </div>
             </div>
 
             <div class="sources-editor-block">
@@ -233,6 +238,9 @@
             </div>
 
             <div class="settings-footer">
+              <button type="button" class="ghost-btn hybrid-preset-btn" id="comp-hybrid-preset-btn" hidden>
+                Use Hybrid Preset (₹1,000 → ₹25L, 545d, 4%)
+              </button>
               <button type="submit" class="primary-btn save-plan-btn">Save Plan Settings</button>
             </div>
           </form>
@@ -555,12 +563,25 @@
           </div>
         </div>
 
-        <div class="field">
-          <label for="new-goal-mode">Calculation Mode</label>
-          <select id="new-goal-mode">
-            <option value="dynamic" selected>Dynamic Catch-Up (recommended)</option>
-            <option value="fixed">Fixed Plan</option>
-          </select>
+        <div class="new-goal-grid">
+          <div class="field">
+            <label for="new-goal-mode">Calculation Mode</label>
+            <select id="new-goal-mode">
+              <option value="dynamic" selected>Dynamic Catch-Up (recommended)</option>
+              <option value="fixed">Fixed Plan</option>
+              <option value="hybrid">Hybrid (Compound-Then-Cap)</option>
+            </select>
+          </div>
+          <div class="field" id="new-goal-early-wrap" hidden>
+            <label for="new-goal-early-rate">Early Rate (%/day)</label>
+            <input type="number" id="new-goal-early-rate" min="0.1" max="100" step="0.1" value="4" />
+          </div>
+        </div>
+
+        <div class="hybrid-preset-row" id="new-goal-hybrid-row" hidden>
+          <button type="button" class="ghost-btn hybrid-preset-btn" id="new-goal-hybrid-preset-btn">
+            Fill Hybrid Defaults (₹1,000 → ₹25,00,000 · 545 days · 4%/day)
+          </button>
         </div>
 
         <div class="sources-editor-block">

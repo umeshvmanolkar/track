@@ -1159,6 +1159,7 @@ select:focus {
 
 .mode-switch {
   display: inline-flex;
+  flex-wrap: wrap;
   background: var(--surface-soft);
   border: 1px solid var(--border);
   border-radius: 11px;
@@ -1251,7 +1252,48 @@ select:focus {
 .settings-footer {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-top: 4px;
+}
+
+.hybrid-preset-btn {
+  height: 36px;
+  padding: 0 12px;
+  font-size: 0.78rem;
+}
+
+.hybrid-preset-row {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.phase-pill {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.phase-pill.is-comp {
+  background: var(--deposit-bg);
+  color: var(--deposit);
+}
+
+.phase-pill.is-cap {
+  background: var(--earn-bg);
+  color: var(--earn);
+}
+
+.phase-pill.is-pause {
+  background: var(--withdraw-bg);
+  color: var(--withdraw);
+}
+
+.mode-note.is-warning {
+  color: var(--withdraw);
+  font-weight: 600;
 }
 
 .save-plan-btn {

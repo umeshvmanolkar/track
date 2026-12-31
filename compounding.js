@@ -48,6 +48,11 @@
             .map((n, i) => String(n || "").trim().slice(0, 24) || `Source ${i + 1}`)
         : [...DEFAULT_SOURCES];
 
+    const mode =
+      g.mode === "dynamic" ? "dynamic" : g.mode === "hybrid" ? "hybrid" : "fixed";
+    const earlyRate =
+      Number(g.earlyRate) > 0 && Number(g.earlyRate) <= 1 ? Number(g.earlyRate) : 0.04;
+
     return {
       id,
       name,
@@ -55,7 +60,8 @@
       targetCapital,
       totalDays,
       startDate: typeof g.startDate === "string" ? g.startDate : "",
-      mode: g.mode === "dynamic" ? "dynamic" : "fixed",
+      mode,
+      earlyRate,
       sourceNames,
       days: g.days && typeof g.days === "object" ? g.days : {},
       rules: cleanRules
@@ -137,8 +143,67 @@
   }
 
   // ==========================================================================
-  // COMPOUNDING MATH ENGINE (FIXED + DYNAMIC RECALCULATION + 24H PAUSE RULE)
+  // COMPOUNDING MATH ENGINE (FIXED + DYNAMIC CATCH-UP + HYBRID CAP + 24H PAUSE)
   // ==========================================================================
+
+  function simulateFinalCapital(startCap, remainingDays, earlyRate, pCap) {
+    let c = startCap;
+    for (let i = 0; i < remainingDays; i++) {
+      c += Math.min(c * earlyRate, pCap);
+    }
+    return c;
+  }
+
+  function solveHybridCap(startCap, targetCap, remainingDays, earlyRate) {
+    if (remainingDays <= 0 || startCap >= targetCap) {
+      return { feasible: true, pCap: 0, maxPossible: startCap };
+    }
+    if (!(startCap > 0) || !(earlyRate > 0)) {
+      return { feasible: false, pCap: 0, maxPossible: Math.max(0, startCap) };
+    }
+    const maxPossible = simulateFinalCapital(startCap, remainingDays, earlyRate, targetCap);
+    if (maxPossible < targetCap - 1e-6) {
+      return { feasible: false, pCap: 0, maxPossible };
+    }
+    let low = 0.0;
+    let high = targetCap - startCap;
+    for (let iter = 0; iter < 80; iter++) {
+      if (high - low < 1e-9) break;
+      const mid = (low + high) / 2;
+      if (simulateFinalCapital(startCap, remainingDays, earlyRate, mid) < targetCap) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return { feasible: true, pCap: (low + high) / 2, maxPossible };
+  }
+
+  function buildHybridSteps(startCap, targetCap, numSteps, earlyRate, pCap) {
+    const steps = [];
+    let c = startCap;
+    let switchStep = null;
+    for (let s = 1; s <= numSteps; s++) {
+      const startC = c;
+      const rawEarly = startC * earlyRate;
+      const profit =
+        s === numSteps ? Math.max(0, targetCap - startC) : Math.min(rawEarly, pCap);
+      const isCapped = rawEarly >= pCap - 1e-6;
+      const phase = isCapped ? "Capped" : "Compounding";
+      if (isCapped && switchStep === null) switchStep = s;
+      const effectivePct = startC > 0 ? (profit / startC) * 100 : 0;
+      const endC = startC + profit;
+      steps.push({
+        startCap: startC,
+        endCap: endC,
+        profit,
+        phase,
+        effectivePct
+      });
+      c = endC;
+    }
+    return { steps, switchStep };
+  }
 
   function computeSchedule(goal = getActiveGoal()) {
     const comp = goal;
@@ -147,6 +212,29 @@
     const totalDays = comp.totalDays;
     const numSources = Math.max(1, comp.sourceNames.length);
     const fixedRate = Math.pow(targetCap / startCap, 1 / totalDays) - 1;
+    const earlyRate = comp.earlyRate || 0.04;
+
+    // 0. If Hybrid mode, precompute the baseline Hybrid Compound-Then-Cap schedule
+    let hybridInfeasible = false;
+    let hybridMaxPossible = 0;
+    let hybridBasePCap = 0;
+    let hybridActivePCap = 0;
+    let hybridSwitchDay = null;
+    let hybridCatchupInfeasible = false;
+    let hybridBaseSteps = null;
+
+    if (comp.mode === "hybrid") {
+      const baseSolve = solveHybridCap(startCap, targetCap, totalDays, earlyRate);
+      if (baseSolve.feasible) {
+        hybridBasePCap = baseSolve.pCap;
+        hybridActivePCap = baseSolve.pCap;
+        const built = buildHybridSteps(startCap, targetCap, totalDays, earlyRate, baseSolve.pCap);
+        hybridBaseSteps = built.steps;
+      } else {
+        hybridInfeasible = true;
+        hybridMaxPossible = baseSolve.maxPossible;
+      }
+    }
 
     // 1. Build calendar rows, inserting a 24h Punishment Pause day (₹0 earning, +1 calendar day)
     // whenever 3 straight active days are marked "orange" (rules not followed).
@@ -183,6 +271,8 @@
           plannedCap: prevFixedCap,
           dailyTarget: 0,
           perSourceTarget: 0,
+          phase: "Paused",
+          effectivePct: 0,
           sources: Array(numSources).fill(null),
           hasEntry: false,
           actualTotal: null,
@@ -193,9 +283,27 @@
       }
 
       tradeStep += 1;
-      const fixedPrevCap = startCap * Math.pow(1 + fixedRate, tradeStep - 1);
-      const fixedCap = startCap * Math.pow(1 + fixedRate, tradeStep);
-      const fixedProfit = fixedCap - fixedPrevCap;
+      let fixedPrevCap;
+      let fixedCap;
+      let fixedProfit;
+      let rowPhase = "Compounding";
+      let rowEffectivePct = fixedRate * 100;
+
+      if (hybridBaseSteps && hybridBaseSteps[tradeStep - 1]) {
+        const hs = hybridBaseSteps[tradeStep - 1];
+        fixedPrevCap = hs.startCap;
+        fixedCap = hs.endCap;
+        fixedProfit = hs.profit;
+        rowPhase = hs.phase;
+        rowEffectivePct = hs.effectivePct;
+        if (rowPhase === "Capped" && hybridSwitchDay === null) {
+          hybridSwitchDay = calDay;
+        }
+      } else {
+        fixedPrevCap = startCap * Math.pow(1 + fixedRate, tradeStep - 1);
+        fixedCap = startCap * Math.pow(1 + fixedRate, tradeStep);
+        fixedProfit = fixedCap - fixedPrevCap;
+      }
       const fixedPerSrc = fixedProfit / numSources;
       prevFixedCap = fixedCap;
 
@@ -238,6 +346,8 @@
         plannedCap: fixedCap,
         dailyTarget: fixedProfit,
         perSourceTarget: fixedPerSrc,
+        phase: rowPhase,
+        effectivePct: rowEffectivePct,
         sources,
         hasEntry,
         actualTotal,
@@ -260,9 +370,9 @@
       }
     }
 
-    // 2. Dynamic recalculation ("Catch-Up Mode") for remaining active trading days
+    // 2. Dynamic / Hybrid recalculation for remaining active trading days
     const remainingTradingDays = Math.max(0, totalDays - latestCompletedTradeStep);
-    let activeRate = fixedRate;
+    let activeRate = comp.mode === "hybrid" ? earlyRate : fixedRate;
     let dynamicWarning = false;
 
     if (comp.mode === "dynamic" && remainingTradingDays > 0) {
@@ -273,6 +383,7 @@
           r.plannedCap = runningActualCap;
           r.dailyTarget = 0;
           r.perSourceTarget = 0;
+          r.effectivePct = 0;
         }
       } else {
         if (runningActualCap > 0) {
@@ -294,14 +405,104 @@
             r.plannedCap = dynCap;
             r.dailyTarget = 0;
             r.perSourceTarget = 0;
+            r.effectivePct = 0;
           } else {
             const scaledProfit = r.fixedProfit * scale;
+            r.effectivePct = dynCap > 0 ? (scaledProfit / dynCap) * 100 : 0;
             dynCap += scaledProfit;
             r.plannedCap = dynCap;
             r.dailyTarget = scaledProfit;
             r.perSourceTarget = scaledProfit / numSources;
           }
         }
+      }
+    } else if (comp.mode === "hybrid" && remainingTradingDays > 0) {
+      if (latestCompletedCalDay > 0) {
+        if (runningActualCap >= targetCap) {
+          hybridActivePCap = 0;
+          activeRate = 0;
+          hybridSwitchDay = null;
+          for (let i = latestCompletedCalDay; i < rows.length; i++) {
+            const r = rows[i];
+            r.plannedCap = runningActualCap;
+            r.dailyTarget = 0;
+            r.perSourceTarget = 0;
+            r.effectivePct = 0;
+            r.phase = r.isPauseDay ? "Paused" : "Capped";
+          }
+        } else if (runningActualCap <= 0) {
+          dynamicWarning = true;
+        } else {
+          const dynSolve = solveHybridCap(runningActualCap, targetCap, remainingTradingDays, earlyRate);
+          if (dynSolve.feasible) {
+            hybridActivePCap = dynSolve.pCap;
+            const built = buildHybridSteps(
+              runningActualCap,
+              targetCap,
+              remainingTradingDays,
+              earlyRate,
+              dynSolve.pCap
+            );
+            let stepPtr = 0;
+            let dynCap = runningActualCap;
+            let firstProjectedSwitch = null;
+            for (let i = latestCompletedCalDay; i < rows.length; i++) {
+              const r = rows[i];
+              if (r.isPauseDay) {
+                r.plannedCap = dynCap;
+                r.dailyTarget = 0;
+                r.perSourceTarget = 0;
+                r.effectivePct = 0;
+                r.phase = "Paused";
+              } else {
+                const hs = built.steps[stepPtr++];
+                if (hs) {
+                  dynCap = hs.endCap;
+                  r.plannedCap = hs.endCap;
+                  r.dailyTarget = hs.profit;
+                  r.perSourceTarget = hs.profit / numSources;
+                  r.effectivePct = hs.effectivePct;
+                  r.phase = hs.phase;
+                  if (hs.phase === "Capped" && firstProjectedSwitch === null) {
+                    firstProjectedSwitch = r.day;
+                  }
+                }
+              }
+            }
+            if (firstProjectedSwitch !== null) hybridSwitchDay = firstProjectedSwitch;
+            const nextActiveRow = rows.slice(latestCompletedCalDay).find((r) => !r.isPauseDay);
+            activeRate = nextActiveRow ? nextActiveRow.effectivePct / 100 : earlyRate;
+          } else {
+            hybridCatchupInfeasible = true;
+            const fallbackRate = Math.pow(targetCap / runningActualCap, 1 / remainingTradingDays) - 1;
+            activeRate = fallbackRate;
+            let dynCap = runningActualCap;
+            for (let i = latestCompletedCalDay; i < rows.length; i++) {
+              const r = rows[i];
+              if (r.isPauseDay) {
+                r.plannedCap = dynCap;
+                r.dailyTarget = 0;
+                r.perSourceTarget = 0;
+                r.effectivePct = 0;
+                r.phase = "Paused";
+              } else {
+                const nextCap = dynCap * (1 + fallbackRate);
+                const prof = nextCap - dynCap;
+                r.plannedCap = nextCap;
+                r.dailyTarget = prof;
+                r.perSourceTarget = prof / numSources;
+                r.effectivePct = fallbackRate * 100;
+                r.phase = "Compounding";
+                dynCap = nextCap;
+              }
+            }
+          }
+        }
+      } else if (!hybridInfeasible) {
+        const firstActive = rows.find((r) => !r.isPauseDay);
+        activeRate = firstActive ? firstActive.effectivePct / 100 : earlyRate;
+      } else {
+        activeRate = fixedRate;
       }
     }
 
@@ -353,7 +554,7 @@
     const compareDay = latestCompletedCalDay > 0 ? latestCompletedCalDay : 1;
     const plannedCompareCap = rows[compareDay - 1] ? rows[compareDay - 1].fixedCap : startCap;
 
-    // Schedule pace: compare current actual balance against original Fixed Plan curve C(t) = S * (1 + r)^t
+    // Schedule pace: compare current actual balance against baseline plan curve
     let planDayEquivalent = 0;
     let daysAhead = 0;
     let goalReached = false;
@@ -363,7 +564,26 @@
         planDayEquivalent = totalDays;
         daysAhead = totalScheduleDays - latestCompletedCalDay;
       } else if (runningActualCap > 0) {
-        planDayEquivalent = Math.log(runningActualCap / startCap) / Math.log(1 + fixedRate);
+        if (hybridBaseSteps && !hybridInfeasible) {
+          if (runningActualCap <= startCap) {
+            planDayEquivalent =
+              startCap > 0 ? Math.log(runningActualCap / startCap) / Math.log(1 + earlyRate) : 0;
+          } else {
+            let prevC = startCap;
+            planDayEquivalent = totalDays;
+            for (let k = 0; k < hybridBaseSteps.length; k++) {
+              const nextC = hybridBaseSteps[k].endCap;
+              if (runningActualCap <= nextC) {
+                const frac = nextC > prevC ? (runningActualCap - prevC) / (nextC - prevC) : 0;
+                planDayEquivalent = k + frac;
+                break;
+              }
+              prevC = nextC;
+            }
+          }
+        } else {
+          planDayEquivalent = Math.log(runningActualCap / startCap) / Math.log(1 + fixedRate);
+        }
         daysAhead = planDayEquivalent - latestCompletedCalDay;
       } else {
         planDayEquivalent = 0;
@@ -391,6 +611,13 @@
       currentOrangeStreak,
       fixedRate,
       activeRate,
+      earlyRate,
+      hybridInfeasible,
+      hybridCatchupInfeasible,
+      hybridMaxPossible,
+      hybridBasePCap,
+      hybridActivePCap,
+      hybridSwitchDay,
       dynamicWarning,
       latestCompletedDay: latestCompletedCalDay,
       latestCompletedTradeStep,
@@ -447,8 +674,10 @@
 
   function serializeGoalCSV(goal, schedule) {
     const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const isHybrid = goal.mode === "hybrid";
     const header = [
       "Day",
+      ...(isHybrid ? ["Phase", "Effective Daily %"] : []),
       "Date",
       ...goal.sourceNames,
       "Planned Capital",
@@ -466,6 +695,9 @@
     const lines = schedule.rows.map((r) =>
       [
         r.day,
+        ...(isHybrid
+          ? [r.phase || "Compounding", (r.effectivePct || 0).toFixed(4)]
+          : []),
         r.date || "",
         ...r.sources.map((v) => (!r.isPauseDay && v !== null ? v.toFixed(2) : "")),
         r.plannedCap.toFixed(2),
@@ -638,6 +870,7 @@
             totalDays: g.totalDays,
             startDate: g.startDate,
             mode: g.mode,
+            earlyRate: g.earlyRate,
             sourceNames: g.sourceNames
           }))
         };
@@ -908,7 +1141,9 @@
     const rateLabel =
       comp.mode === "dynamic"
         ? `Dynamic: ${(s.activeRate * 100).toFixed(2)}%/day`
-        : `Fixed: ${(s.fixedRate * 100).toFixed(2)}%/day`;
+        : comp.mode === "hybrid"
+          ? `Cap: ${fmt(s.hybridActivePCap)}/day`
+          : `Fixed: ${(s.fixedRate * 100).toFixed(2)}%/day`;
     $("comp-days-meta").textContent =
       s.pauseCount > 0
         ? `${s.daysRemaining} trading left · +${s.pauseCount} pause · ${rateLabel}`
@@ -917,12 +1152,34 @@
     $("comp-streak").textContent = `${s.currentStreak} ${s.currentStreak === 1 ? "day" : "days"}`;
 
     const modeNote = $("comp-mode-note");
+    modeNote.classList.remove("is-warning");
     if (comp.mode === "dynamic") {
       if (s.dynamicWarning) {
         modeNote.textContent = "Capital ≤ 0: showing fixed plan rates until capital is positive.";
       } else {
         modeNote.textContent =
           `[${comp.name}] Catch-Up Mode: remaining ${s.daysRemaining} ${s.daysRemaining === 1 ? "day" : "days"} require ${(s.activeRate * 100).toFixed(2)}%/day from ${fmt(s.currentActualCap)}.`;
+      }
+    } else if (comp.mode === "hybrid") {
+      if (s.hybridInfeasible) {
+        modeNote.classList.add("is-warning");
+        modeNote.textContent =
+          `[${comp.name}] Validation: ${(s.earlyRate * 100).toFixed(2)}%/day over ${comp.totalDays}d maxes at ${fmt(s.hybridMaxPossible)} (< ${fmt(comp.targetCapital)}). Set Early Rate ≥ ${(s.fixedRate * 100).toFixed(2)}% or increase Days.`;
+      } else if (s.dynamicWarning) {
+        modeNote.classList.add("is-warning");
+        modeNote.textContent = "Capital ≤ 0: showing baseline Hybrid schedule until capital is positive.";
+      } else if (s.hybridCatchupInfeasible) {
+        modeNote.classList.add("is-warning");
+        modeNote.textContent =
+          `[${comp.name}] Catch-Up note: ${(s.earlyRate * 100).toFixed(2)}%/day cannot reach ${fmt(comp.targetCapital)} in remaining ${s.daysRemaining}d — showing fallback ${(s.activeRate * 100).toFixed(2)}%/day.`;
+      } else {
+        const switchTxt = s.hybridSwitchDay ? ` · Capped from D${s.hybridSwitchDay}` : "";
+        const catchupTxt =
+          s.latestCompletedDay > 0
+            ? ` (re-solved from ${fmt(s.currentActualCap)})`
+            : "";
+        modeNote.textContent =
+          `[${comp.name}] Hybrid: ${(s.earlyRate * 100).toFixed(2)}%/day early → ${fmt(s.hybridActivePCap)}/day cap${switchTxt}${catchupTxt}.`;
       }
     } else {
       modeNote.textContent =
@@ -1076,9 +1333,10 @@
     const thead = $("comp-table-head");
     const tbody = $("comp-table-body");
     const numSources = comp.sourceNames.length;
+    const isHybrid = comp.mode === "hybrid";
     const table = thead.closest ? thead.closest("table") : null;
     if (table) {
-      table.style.minWidth = `${Math.max(780, 620 + numSources * 105)}px`;
+      table.style.minWidth = `${Math.max(780, (isHybrid ? 760 : 620) + numSources * 105)}px`;
     }
 
     const breakdownTitle = $("comp-breakdown-title");
@@ -1094,6 +1352,7 @@
       <tr>
         <th class="sticky-col">Day</th>
         <th>Date</th>
+        ${isHybrid ? "<th>Phase</th><th>Rate %</th>" : ""}
         <th>Planned Cap</th>
         <th>Daily Target</th>
         <th>÷${numSources} Target</th>
@@ -1145,7 +1404,28 @@
       perSrcTd.className = "muted-cell";
       perSrcTd.textContent = r.isPauseDay ? "—" : fmt(r.perSourceTarget);
 
-      tr.append(dayTd, dateTd, planCapTd, dailyTargetTd, perSrcTd);
+      if (isHybrid) {
+        const phaseTd = document.createElement("td");
+        phaseTd.className = "center-col";
+        const phasePill = document.createElement("span");
+        const pLabel = r.phase || "Compounding";
+        phasePill.className =
+          pLabel === "Paused"
+            ? "phase-pill is-pause"
+            : pLabel === "Capped"
+              ? "phase-pill is-cap"
+              : "phase-pill is-comp";
+        phasePill.textContent = pLabel;
+        phaseTd.appendChild(phasePill);
+
+        const rateTd = document.createElement("td");
+        rateTd.className = "muted-cell";
+        rateTd.textContent = r.isPauseDay ? "0.0000%" : `${(r.effectivePct || 0).toFixed(4)}%`;
+
+        tr.append(dayTd, dateTd, phaseTd, rateTd, planCapTd, dailyTargetTd, perSrcTd);
+      } else {
+        tr.append(dayTd, dateTd, planCapTd, dailyTargetTd, perSrcTd);
+      }
 
       for (let idx = 0; idx < numSources; idx++) {
         const td = document.createElement("td");
@@ -1445,6 +1725,12 @@
     const srcLabel = $("new-goal-sources-label");
     const addSrcBtn = $("new-goal-add-source-btn");
 
+    const syncNewGoalHybridFields = () => {
+      const isHyb = $("new-goal-mode").value === "hybrid";
+      if ($("new-goal-early-wrap")) $("new-goal-early-wrap").hidden = !isHyb;
+      if ($("new-goal-hybrid-row")) $("new-goal-hybrid-row").hidden = !isHyb;
+    };
+
     const open = () => {
       $("new-goal-name").value = `Goal ${store.goals.length + 1}`;
       $("new-goal-start").value = 5000;
@@ -1452,11 +1738,24 @@
       $("new-goal-days").value = 30;
       $("new-goal-date").value = todayLocalISO();
       $("new-goal-mode").value = "dynamic";
+      if ($("new-goal-early-rate")) $("new-goal-early-rate").value = "4";
+      syncNewGoalHybridFields();
       draftNewGoalSources = DEFAULT_SOURCES.map((name) => ({ origIdx: null, name }));
       renderSourceEditor(srcEditor, srcLabel, addSrcBtn, draftNewGoalSources);
       modal.hidden = false;
       setTimeout(() => $("new-goal-name").select(), 40);
     };
+
+    $("new-goal-mode").addEventListener("change", syncNewGoalHybridFields);
+
+    if ($("new-goal-hybrid-preset-btn")) {
+      $("new-goal-hybrid-preset-btn").addEventListener("click", () => {
+        $("new-goal-start").value = 1000;
+        $("new-goal-target").value = 2500000;
+        $("new-goal-days").value = 545;
+        if ($("new-goal-early-rate")) $("new-goal-early-rate").value = "4";
+      });
+    }
 
     const close = () => {
       modal.hidden = true;
@@ -1490,7 +1789,10 @@
       const tCap = parseFloat($("new-goal-target").value);
       const days = parseInt($("new-goal-days").value, 10);
       const startDate = $("new-goal-date").value;
-      const mode = $("new-goal-mode").value === "fixed" ? "fixed" : "dynamic";
+      const modeVal = $("new-goal-mode").value;
+      const mode = modeVal === "fixed" ? "fixed" : modeVal === "hybrid" ? "hybrid" : "dynamic";
+      const earlyPct = parseFloat($("new-goal-early-rate") ? $("new-goal-early-rate").value : "4");
+      const earlyRate = !Number.isNaN(earlyPct) && earlyPct > 0 && earlyPct <= 100 ? earlyPct / 100 : 0.04;
       const srcNames = draftNewGoalSources.map(
         (item, idx) => String(item.name || "").trim().slice(0, 24) || `Source ${idx + 1}`
       );
@@ -1507,6 +1809,16 @@
         window.TrackApp.showToast("Target Capital must exceed Starting Capital and Days >= 1.");
         return;
       }
+      if (mode === "hybrid") {
+        const check = solveHybridCap(sCap, tCap, days, earlyRate);
+        if (!check.feasible) {
+          const minR = (Math.pow(tCap / sCap, 1 / days) - 1) * 100;
+          window.TrackApp.showToast(
+            `Hybrid ${(earlyRate * 100).toFixed(2)}%/day cannot reach ${fmt(tCap)} in ${days}d (need ≥ ${minR.toFixed(2)}% or more days).`
+          );
+          return;
+        }
+      }
 
       const id = `goal-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
       const newGoal = normalizeGoal(
@@ -1518,6 +1830,7 @@
           totalDays: days,
           startDate,
           mode,
+          earlyRate,
           sourceNames: srcNames,
           days: {},
           rules: {}
@@ -1566,6 +1879,12 @@
     $("comp-target-cap").value = comp.targetCapital;
     $("comp-days").value = comp.totalDays;
     $("comp-start-date").value = comp.startDate || "";
+    const isHybrid = comp.mode === "hybrid";
+    if ($("comp-early-rate-wrap")) $("comp-early-rate-wrap").hidden = !isHybrid;
+    if ($("comp-hybrid-preset-btn")) $("comp-hybrid-preset-btn").hidden = !isHybrid;
+    if ($("comp-early-rate")) {
+      $("comp-early-rate").value = Number(((comp.earlyRate || 0.04) * 100).toFixed(4));
+    }
     draftSettingsSources = comp.sourceNames.map((name, origIdx) => ({ origIdx, name }));
     renderSourceEditor(
       $("comp-sources-editor"),
@@ -1580,6 +1899,15 @@
 
   function setupCompControls() {
     syncSettingsInputsUI();
+
+    if ($("comp-hybrid-preset-btn")) {
+      $("comp-hybrid-preset-btn").addEventListener("click", () => {
+        $("comp-start-cap").value = 1000;
+        $("comp-target-cap").value = 2500000;
+        $("comp-days").value = 545;
+        if ($("comp-early-rate")) $("comp-early-rate").value = 4;
+      });
+    }
 
     const addSrcBtn = $("comp-add-source-btn");
     if (addSrcBtn) {
@@ -1604,7 +1932,7 @@
       $("comp-settings-toggle").textContent = body.hidden ? "Plan Settings ▾" : "Hide Settings ▴";
     });
 
-    // Mode toggle (Fixed vs Dynamic Catch-Up)
+    // Mode toggle (Fixed vs Dynamic Catch-Up vs Hybrid Cap)
     document.querySelectorAll(".mode-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         const comp = getActiveGoal();
@@ -1627,6 +1955,11 @@
       const tCap = parseFloat($("comp-target-cap").value);
       const days = parseInt($("comp-days").value, 10);
       const startDate = $("comp-start-date").value;
+      const earlyPct = parseFloat($("comp-early-rate") ? $("comp-early-rate").value : "4");
+      const earlyRate =
+        !Number.isNaN(earlyPct) && earlyPct > 0 && earlyPct <= 100
+          ? Number((earlyPct / 100).toFixed(6))
+          : comp.earlyRate || 0.04;
       const draftSnapshot = draftSettingsSources.map((item, idx) => ({
         origIdx: item.origIdx,
         name: String(item.name || "").trim().slice(0, 24) || `Source ${idx + 1}`
@@ -1639,6 +1972,16 @@
       if (!(sCap > 0) || !(tCap > sCap) || !(days >= 1 && days <= 3650)) {
         window.TrackApp.showToast("Target Capital must exceed Starting Capital and Days >= 1.");
         return;
+      }
+      if (comp.mode === "hybrid") {
+        const check = solveHybridCap(sCap, tCap, days, earlyRate);
+        if (!check.feasible) {
+          const minR = (Math.pow(tCap / sCap, 1 / days) - 1) * 100;
+          window.TrackApp.showToast(
+            `Hybrid ${(earlyRate * 100).toFixed(2)}%/day cannot reach ${fmt(tCap)} in ${days}d (need ≥ ${minR.toFixed(2)}% or more days).`
+          );
+          return;
+        }
       }
 
       const keptOrigIndices = new Set(
@@ -1666,6 +2009,7 @@
           comp.targetCapital = Number(tCap.toFixed(2));
           comp.totalDays = days;
           comp.startDate = startDate;
+          comp.earlyRate = earlyRate;
           comp.sourceNames = draftSnapshot.map((d) => d.name);
 
           // Remap logged daily values cleanly so removing a source never shifts remaining sources
