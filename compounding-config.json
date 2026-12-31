@@ -1,23 +1,6 @@
 {
-  "activeGoalId": "goal-1",
+  "activeGoalId": "goal-my8dhs10-m3u",
   "goals": [
-    {
-      "id": "goal-1",
-      "name": "Goal 1",
-      "startCapital": 1001,
-      "targetCapital": 2500002,
-      "totalDays": 545,
-      "startDate": "2026-12-31",
-      "mode": "dynamic",
-      "earlyRate": 0.04,
-      "sourceNames": [
-        "H b1",
-        "H b2",
-        "H c",
-        "S u",
-        "S v"
-      ]
-    },
     {
       "id": "goal-my8dhs10-m3u",
       "name": "Goal 2",
