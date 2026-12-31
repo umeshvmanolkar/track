@@ -7,7 +7,7 @@
       "startCapital": 1001,
       "targetCapital": 2500002,
       "totalDays": 550,
-      "startDate": "2026-12-31",
+      "startDate": "2027-01-01",
       "mode": "hybrid",
       "earlyRate": 0.04,
       "sourceNames": [
