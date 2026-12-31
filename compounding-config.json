@@ -20,11 +20,11 @@
     {
       "id": "goal-my8dhs10-m3u",
       "name": "Goal 2",
-      "startCapital": 1001,
-      "targetCapital": 30002,
-      "totalDays": 25,
-      "startDate": "2026-12-30",
-      "mode": "dynamic",
+      "startCapital": 1,
+      "targetCapital": 100002,
+      "totalDays": 60,
+      "startDate": "2026-12-29",
+      "mode": "fixed",
       "sourceNames": [
         "Source 1",
         "Source 2",
