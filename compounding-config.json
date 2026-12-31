@@ -1,5 +1,5 @@
 {
-  "activeGoalId": "goal-myb6qv5t-kkc",
+  "activeGoalId": "goal-myb70ge3-ld0",
   "goals": [
     {
       "id": "goal-myb6qv5t-kkc",
@@ -24,7 +24,7 @@
       "startCapital": 1001,
       "targetCapital": 25002,
       "totalDays": 25,
-      "startDate": "2026-12-31",
+      "startDate": "2027-01-01",
       "mode": "dynamic",
       "earlyRate": 0.04,
       "sourceNames": [
