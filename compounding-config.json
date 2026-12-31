@@ -20,10 +20,10 @@
     },
     {
       "id": "goal-myb6qv5t-kkc",
-      "name": "Goal 2",
+      "name": "Goal_1",
       "startCapital": 1001,
       "targetCapital": 2500002,
-      "totalDays": 545,
+      "totalDays": 550,
       "startDate": "2026-12-31",
       "mode": "hybrid",
       "earlyRate": 0.04,
